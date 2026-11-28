@@ -16,6 +16,7 @@ A personal Discord bot that sends me a short plan every morning. The full design
 | `preview.py` | Prints today's message in the terminal, without Discord. Run `python preview.py`. |
 | `goals.example.md` | Template for your private `data/goals.md`. |
 | `requirements.txt` | Python libraries to install. |
+| `sofiabot.service` | Tells the Pi's systemd to run the bot at boot and restart it if it stops. |
 | `.env.example` | Template for `.env`, which holds the secrets. Copy it and fill it in. |
 | `.gitignore` | Keeps `.env`, `data/`, `.venv/` and caches out of git. |
 
@@ -31,3 +32,71 @@ python bot.py
 ```
 
 Stop the bot with `Ctrl+C`.
+
+## Deploy on the Pi
+
+The bot runs 24/7 on the Pi as a systemd service and posts the plan every day at `PLAN_TIME` (7:00 Chicago time).
+
+**Only one copy of the bot should run at a time.** If it's running on the Mac too, both will answer commands and post plans. Stop the Mac one (`Ctrl+C`) before starting it on the Pi.
+
+### First-time setup
+
+1. **On the Mac:** log in to the Pi.
+   ```bash
+   ssh sofialoby@100.110.90.78
+   ```
+2. **On the Pi:** install git and Python's venv tool, then download the code.
+   ```bash
+   sudo apt update
+   sudo apt install -y git python3-venv
+   git clone https://github.com/sofialobynicheva/sofiabot.git ~/sofiabot
+   cd ~/sofiabot
+   ```
+3. **On the Pi:** create the venv and install the libraries. This can take several minutes on a Pi.
+   ```bash
+   python3 -m venv .venv
+   .venv/bin/pip install -r requirements.txt
+   ```
+4. **On the Mac** (open a second terminal, don't ssh): copy your secrets and private data to the Pi. They're not on GitHub, so they have to be copied directly.
+   ```bash
+   scp ~/sofiabot/.env sofialoby@100.110.90.78:~/sofiabot/
+   scp -r ~/sofiabot/data sofialoby@100.110.90.78:~/sofiabot/
+   ```
+   `data/` holds `goals.md` and `sofiabot.db`, so your history and the buttons on old messages carry over.
+5. **On the Pi:** test it by hand first. Stop the Mac bot, then:
+   ```bash
+   cd ~/sofiabot
+   .venv/bin/python preview.py      # should print today's plan
+   .venv/bin/python bot.py          # should log in; try /ping, then Ctrl+C
+   ```
+6. **On the Pi:** install and start the service.
+   ```bash
+   sudo cp sofiabot.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now sofiabot
+   ```
+   `enable` makes it start at every boot; `--now` also starts it right away.
+
+### Everyday commands (on the Pi)
+
+| What | Command |
+|---|---|
+| Is it running? | `systemctl status sofiabot` |
+| Watch its log live (Ctrl+C to stop watching) | `journalctl -u sofiabot -f` |
+| Today's log | `journalctl -u sofiabot --since today` |
+| Restart it | `sudo systemctl restart sofiabot` |
+| Stop it | `sudo systemctl stop sofiabot` |
+
+### Updating after new code is pushed
+
+```bash
+ssh sofialoby@100.110.90.78
+cd ~/sofiabot
+git pull
+.venv/bin/pip install -r requirements.txt   # only needed if requirements.txt changed
+sudo systemctl restart sofiabot
+```
+
+### Editing goals or .env on the Pi
+
+Your goals file now lives on the Pi. Edit it there with `nano ~/sofiabot/data/goals.md` (save: Ctrl+O, Enter; quit: Ctrl+X). The bot reads it fresh every morning, so no restart is needed. After editing `.env`, restart the bot.

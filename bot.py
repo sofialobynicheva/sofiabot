@@ -3,17 +3,18 @@ bot.py: the Discord bot itself.
 
 Run it with:  python bot.py
 
-It answers /ping, /plan and /add, and handles the check-off buttons under
-each plan. Milestone 5 adds the 7:00 AM daily job here.
+It answers /ping, /plan and /add, handles the check-off buttons under
+each plan, and posts the morning plan every day at PLAN_TIME (7:00).
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, time
 from typing import Optional
 from zoneinfo import ZoneInfo
 
 import discord
 from discord import app_commands
+from discord.ext import tasks
 
 import config
 import db
@@ -105,21 +106,30 @@ async def ping(interaction: discord.Interaction):
     await interaction.response.send_message(f"🏓 Pong! ({ms} ms)")
 
 
+async def make_plan_post():
+    """
+    Make today's plan, save it, and return (message text, buttons).
+    Used by both /plan and the 7:00 AM job.
+    """
+    # make_today() is slow, ordinary (not async) code. Running it in a
+    # separate thread keeps the bot responsive while it works.
+    data = await asyncio.to_thread(message.make_today)
+    # Save the plan so the buttons, rollover and history work.
+    items = db.save_plan(data["today"], data["plan"])
+    text = message.format_message(
+        data["plan"], data["events"], data["quotes"], data["today"], config.DISCORD_USER_ID
+    )
+    return text, goal_buttons(items)
+
+
 @tree.command(name="plan", description="Make and post today's plan now")
 async def plan(interaction: discord.Interaction):
     # Building the plan takes a few seconds, but Discord expects a reply
     # within 3. defer() shows "SofiaBot is thinking..." to buy time.
     await interaction.response.defer(thinking=True)
     try:
-        # make_today() is slow, ordinary (not async) code. Running it in a
-        # separate thread keeps the bot responsive while it works.
-        data = await asyncio.to_thread(message.make_today)
-        # Save the plan so the buttons, rollover and history work.
-        items = db.save_plan(data["today"], data["plan"])
-        text = message.format_message(
-            data["plan"], data["events"], data["quotes"], data["today"], config.DISCORD_USER_ID
-        )
-        await interaction.followup.send(text, view=goal_buttons(items))
+        text, view = await make_plan_post()
+        await interaction.followup.send(text, view=view)
     except Exception as error:
         # Without this, a crash would leave Discord "thinking" forever.
         print(f"/plan failed: {error!r}")
@@ -139,12 +149,51 @@ async def add(interaction: discord.Interaction, task: str, due: Optional[str] = 
     await interaction.response.send_message(f"added: {task.strip()}{due_text}")
 
 
+# --- The 7:00 AM job ---
+
+def plan_time():
+    """Turn PLAN_TIME ("07:00") into a time of day in your timezone."""
+    hour, minute = config.PLAN_TIME.split(":")
+    return time(int(hour), int(minute), tzinfo=ZoneInfo(config.TIMEZONE))
+
+
+@tasks.loop(time=plan_time())
+async def morning_plan():
+    """
+    discord.py runs this every day at PLAN_TIME, inside the bot itself,
+    so there's no cron. Because the time has a timezone, it stays at
+    7:00 Chicago time through daylight saving changes.
+    """
+    print("Posting the morning plan")
+    channel = client.get_channel(config.DISCORD_CHANNEL_ID)
+    if channel is None:
+        print("Can't find DISCORD_CHANNEL_ID, so no morning plan today.")
+        return
+    # Catch every error: an uncaught error would stop this loop for good,
+    # and there'd be no plan tomorrow either.
+    try:
+        text, view = await make_plan_post()
+        await channel.send(text, view=view)
+    except Exception as error:
+        print(f"Morning plan failed: {error!r}")
+        try:
+            await channel.send(f"sorry, the morning plan failed: {error}. try /plan")
+        except Exception:
+            pass  # e.g. Discord is unreachable; the error is already printed
+
+
 # --- Startup ---
 
 @client.event
 async def on_ready():
-    """Runs once the bot has connected to Discord."""
+    """Runs once the bot has connected to Discord (and again after reconnects)."""
     print(f"Logged in as {client.user}")
+
+    # Start the daily job. on_ready can run more than once (after a
+    # reconnect), so only start it if it isn't running yet.
+    if not morning_plan.is_running():
+        morning_plan.start()
+        print(f"Morning plan scheduled daily at {config.PLAN_TIME} ({config.TIMEZONE})")
 
     # Find your server through the channel ID in .env.
     channel = client.get_channel(config.DISCORD_CHANNEL_ID)

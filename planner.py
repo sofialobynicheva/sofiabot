@@ -230,10 +230,14 @@ def validate_plan(plan, valid_task_ids):
 
 
 def _main_goal(goals_text):
-    """Find the line starting with "Main goal:" in the goals file, if any."""
+    """
+    Find the line starting with "Main goal:" in the goals file, if any.
+    Only its first sentence is used, so a long line stays short in the message.
+    """
     for line in (goals_text or "").splitlines():
         if line.lower().startswith("main goal:"):
-            return line.split(":", 1)[1].strip()
+            goal = line.split(":", 1)[1].strip()
+            return goal.split(". ")[0].rstrip(".")
     return None
 
 
