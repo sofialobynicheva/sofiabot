@@ -2,3 +2,6 @@
 # More get added here as later milestones need them.
 discord.py
 python-dotenv
+icalendar   # reads .ics calendar files (milestone 2)
+requests    # downloads the calendar feeds (milestone 2)
+recurring-ical-events   # expands repeating calendar events (milestone 2)

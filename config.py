@@ -31,4 +31,13 @@ DISCORD_USER_ID = os.getenv("DISCORD_USER_ID", "").strip()
 TIMEZONE = os.getenv("TIMEZONE", "America/Chicago")
 PLAN_TIME = os.getenv("PLAN_TIME", "07:00")
 
-# The calendar, Claude and stock settings get loaded here in later milestones.
+# --- Calendar ---
+# A comma-separated list in .env becomes a Python list of URLs.
+# Blank entries are skipped, so a trailing comma is fine.
+CALENDAR_ICAL_URLS = [
+    url.strip()
+    for url in os.getenv("CALENDAR_ICAL_URLS", "").split(",")
+    if url.strip()
+]
+
+# The Claude and stock settings get loaded here in later milestones.

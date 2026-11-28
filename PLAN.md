@@ -58,7 +58,7 @@ Coming up: ENGR project Fri · Math final Mon
 - The planner's system prompt has to enforce the message rules above (3 goals, short, no redundancy, daily long-term-goal slot, deadlines first).
 
 ## Tech
-- Python 3 in a venv. Libraries: `discord.py`, `anthropic`, `icalendar`, `requests`, `yfinance`, `python-dotenv`.
+- Python 3 in a venv. Libraries: `discord.py`, `anthropic`, `icalendar`, `recurring-ical-events`, `requests`, `yfinance`, `python-dotenv`.
 - **One long-running process:** the Discord bot runs the 7:00 job itself with `discord.ext.tasks` (`time=` with a ZoneInfo timezone). No cron.
 - **Deployed on the Pi as a systemd service** (`sofiabot.service`, `Restart=always`).
 - **Secrets go in `.env`, which is never committed.** Commit a `.env.example` with these keys:

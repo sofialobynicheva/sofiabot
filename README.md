@@ -8,6 +8,8 @@ A personal Discord bot that sends me a short plan every morning. The full design
 |---|---|
 | `bot.py` | The Discord bot: logs in and handles slash commands (right now just `/ping`). |
 | `config.py` | Loads settings from `.env` so every other file reads them from one place. |
+| `sources/calendar.py` | Downloads the iCal feeds and returns the upcoming events as one sorted list. |
+| `preview.py` | Prints the upcoming events in the terminal, without Discord. Run `python preview.py`. |
 | `requirements.txt` | Python libraries to install. |
 | `.env.example` | Template for `.env`, which holds the secrets. Copy it and fill it in. |
 | `.gitignore` | Keeps `.env`, `data/`, `.venv/` and caches out of git. |
