@@ -6,8 +6,11 @@ A personal Discord bot that sends me a short plan every morning. The full design
 
 | File | What it does |
 |---|---|
-| `bot.py` | The Discord bot: slash commands (`/ping`, `/plan`, `/add`) and the check-off buttons. |
-| `db.py` | SQLite memory in `data/sofiabot.db`: plan history, goal check-offs, `/add` tasks, rollover. |
+| `bot.py` | The Discord bot: slash commands (`/ping`, `/plan`, `/add`, `/quote`), check-off buttons, the 7:00 job and #chat. |
+| `db.py` | SQLite memory in `data/sofiabot.db`: plan history, goal check-offs, `/add` tasks, rollover, chat history and summary. |
+| `claude.py` | The one place that calls the Claude API (used by the planner and chat). |
+| `chat.py` | Answers messages in #chat using your plan, goals, class notes, calendar and chat memory. |
+| `quotes.py` | Your quote list (`data/quotes.md`): picks the daily quote and saves new ones. |
 | `config.py` | Loads settings from `.env` so every other file reads them from one place. |
 | `sources/calendar.py` | Downloads the iCal feeds and returns the upcoming events as one sorted list. |
 | `sources/stocks.py` | Gets price, daily % change and headlines for each ticker in `STOCKS`. |
@@ -97,6 +100,12 @@ git pull
 sudo systemctl restart sofiabot
 ```
 
-### Editing goals or .env on the Pi
+### Turning on #chat (one time)
 
-Your goals file now lives on the Pi. Edit it there with `nano ~/sofiabot/data/goals.md` (save: Ctrl+O, Enter; quit: Ctrl+X). The bot reads it fresh every morning, so no restart is needed. After editing `.env`, restart the bot.
+1. In Discord, create a `#chat` channel in your server. Right-click it -> **Copy Channel ID**.
+2. In the [Developer Portal](https://discord.com/developers/applications) -> your app -> **Bot** -> **Privileged Gateway Intents**, turn on **Message Content Intent** and click **Save Changes**. Do this *before* step 3: the bot asks for this permission once a chat channel is set, and Discord refuses to connect it if the switch is off.
+3. On the Pi, add `DISCORD_CHAT_CHANNEL_ID=<the ID>` to `~/sofiabot/.env`, then `sudo systemctl restart sofiabot`.
+
+### Editing goals, quotes or .env on the Pi
+
+Your goals and quotes now live on the Pi. Edit them there with `nano ~/sofiabot/data/goals.md` or `nano ~/sofiabot/data/quotes.md` (one quote per line, author after " - ") (save: Ctrl+O, Enter; quit: Ctrl+X). The bot reads them fresh each time, so no restart is needed. After editing `.env`, restart the bot.

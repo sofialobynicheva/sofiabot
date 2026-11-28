@@ -8,6 +8,8 @@ There are three tables:
            which is the history of every plan
   items  - one row per goal in "today's goals", with its done state
   tasks  - one-off tasks you added with /add
+  chat_messages - everything said in #chat, yours and the bot's
+  chat_summary  - one row: a short running summary of older chat messages
 
 Each function opens the database, does one job, and closes it again.
 That's a bit slower than keeping it open, but simpler and safe.
@@ -50,6 +52,17 @@ def _connect():
             due      TEXT NOT NULL,     -- as you typed it, e.g. "fri"; "" if none
             added_on TEXT NOT NULL,     -- the date you added it
             done     INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS chat_messages (
+            id         INTEGER PRIMARY KEY,
+            role       TEXT NOT NULL,   -- "user" (you) or "assistant" (the bot)
+            content    TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS chat_summary (
+            id          INTEGER PRIMARY KEY CHECK (id = 1),  -- only ever one row
+            summary     TEXT NOT NULL,
+            up_to_id    INTEGER NOT NULL  -- covers chat messages up to this id
         );
     """)
     try:
@@ -128,6 +141,21 @@ def get_rollover(today):
     return last_plan["date"], [row["text"] for row in rows]
 
 
+def get_latest_plan(today):
+    """
+    Today's most recent plan with its goal items, for #chat.
+    Returns (plan dict, items) or (None, []) if nothing was posted today.
+    """
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT id, plan_json FROM plans WHERE date = ? ORDER BY id DESC LIMIT 1",
+            (today.isoformat(),),
+        ).fetchone()
+    if row is None:
+        return None, []
+    return json.loads(row["plan_json"]), get_plan_items(row["id"])
+
+
 # --- /add tasks ---
 
 def add_task(text, due, today):
@@ -143,4 +171,40 @@ def get_open_tasks():
     """All /add tasks that aren't done yet, oldest first."""
     with _connect() as conn:
         rows = conn.execute("SELECT * FROM tasks WHERE done = 0 ORDER BY id").fetchall()
+    return [dict(row) for row in rows]
+
+
+# --- #chat memory ---
+
+def add_chat_message(role, content):
+    """Save one chat message ("user" or "assistant")."""
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO chat_messages (role, content, created_at) VALUES (?, ?, ?)",
+            (role, content, datetime.now().isoformat(timespec="seconds")),
+        )
+
+
+def get_chat_summary():
+    """Return (summary text, id of the last message it covers). ("", 0) at first."""
+    with _connect() as conn:
+        row = conn.execute("SELECT summary, up_to_id FROM chat_summary WHERE id = 1").fetchone()
+    return (row["summary"], row["up_to_id"]) if row else ("", 0)
+
+
+def save_chat_summary(summary, up_to_id):
+    """Replace the running summary."""
+    with _connect() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO chat_summary (id, summary, up_to_id) VALUES (1, ?, ?)",
+            (summary, up_to_id),
+        )
+
+
+def get_chat_messages_after(message_id):
+    """All chat messages newer than message_id, oldest first."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM chat_messages WHERE id > ? ORDER BY id", (message_id,)
+        ).fetchall()
     return [dict(row) for row in rows]

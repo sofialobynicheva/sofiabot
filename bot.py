@@ -3,8 +3,9 @@ bot.py: the Discord bot itself.
 
 Run it with:  python bot.py
 
-It answers /ping, /plan and /add, handles the check-off buttons under
-each plan, and posts the morning plan every day at PLAN_TIME (7:00).
+It answers /ping, /plan, /add and /quote, handles the check-off buttons
+under each plan, posts the morning plan every day at PLAN_TIME (7:00),
+and talks with you in the #chat channel.
 """
 
 import asyncio
@@ -16,18 +17,25 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 
+import chat
 import config
 import db
 import message
+import quotes
 
 # "Intents" tell Discord which events the bot wants to receive.
 # The defaults are enough for slash commands and buttons.
 intents = discord.Intents.default()
+# Reading normal messages (for #chat) needs the "Message Content" intent.
+# It's only requested when a chat channel is set, because Discord refuses
+# to connect a bot that asks for it before it's switched on in the
+# Developer Portal.
+intents.message_content = config.DISCORD_CHAT_CHANNEL_ID is not None
 
 # The client is the connection to Discord.
 client = discord.Client(intents=intents)
 
-# The command tree holds the slash commands (/ping, /plan, /add).
+# The command tree holds the slash commands (/ping, /plan, /add, /quote).
 tree = app_commands.CommandTree(client)
 
 
@@ -117,7 +125,8 @@ async def make_plan_post():
     # Save the plan so the buttons, rollover and history work.
     items = db.save_plan(data["today"], data["plan"])
     text = message.format_message(
-        data["plan"], data["events"], data["quotes"], data["today"], config.DISCORD_USER_ID
+        data["plan"], data["events"], data["stock_quotes"], data["today"],
+        config.DISCORD_USER_ID, data["daily_quote"],
     )
     return text, goal_buttons(items)
 
@@ -147,6 +156,63 @@ async def add(interaction: discord.Interaction, task: str, due: Optional[str] = 
     db.add_task(task.strip(), due, today)
     due_text = f" (due {due})" if due else ""
     await interaction.response.send_message(f"added: {task.strip()}{due_text}")
+
+
+@tree.command(name="quote", description="Save a quote to your list")
+@app_commands.describe(text="the quote", author="who said it (optional)")
+async def quote(interaction: discord.Interaction, text: str, author: Optional[str] = None):
+    line = quotes.add_quote(text, author or "")
+    await interaction.response.send_message(f"saved: {line}")
+
+
+# --- #chat ---
+
+def split_for_discord(text, limit=2000):
+    """Discord messages max out at 2000 characters; split longer replies at line breaks."""
+    chunks = []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit)
+        if cut <= 0:
+            cut = limit  # one huge line: cut it anywhere
+        chunks.append(text[:cut])
+        text = text[cut:].lstrip("\n")
+    chunks.append(text)
+    return chunks
+
+
+@client.event
+async def on_message(msg: discord.Message):
+    """Runs for every message the bot can see. Only #chat messages from you get answered."""
+    if config.DISCORD_CHAT_CHANNEL_ID is None or msg.channel.id != config.DISCORD_CHAT_CHANNEL_ID:
+        return
+    if msg.author.bot:
+        return  # never answer bots, including itself
+    if config.DISCORD_USER_ID and str(msg.author.id) != config.DISCORD_USER_ID:
+        return  # only you can use chat (each answer costs a Claude call)
+    text = msg.content.strip()
+    if not text:
+        return
+
+    # "add quote: stay hungry - steve jobs" saves a quote instead of chatting.
+    if text.lower().startswith("add quote:"):
+        quote_text, author = quotes.parse_quote(text[len("add quote:"):])
+        if quote_text:
+            line = quotes.add_quote(quote_text, author)
+            await msg.channel.send(f"saved: {line}")
+        else:
+            await msg.channel.send("put the quote after the colon, like: add quote: done is better than perfect")
+        return
+
+    # Show "SofiaBot is typing..." while Claude thinks.
+    async with msg.channel.typing():
+        try:
+            # chat.reply() is slow, ordinary code, so it runs in a separate thread.
+            answer = await asyncio.to_thread(chat.reply, text)
+        except Exception as error:
+            print(f"Chat failed: {error!r}")
+            answer = f"sorry, couldn't answer that: {error}"
+    for chunk in split_for_discord(answer):
+        await msg.channel.send(chunk)
 
 
 # --- The 7:00 AM job ---
@@ -194,6 +260,10 @@ async def on_ready():
     if not morning_plan.is_running():
         morning_plan.start()
         print(f"Morning plan scheduled daily at {config.PLAN_TIME} ({config.TIMEZONE})")
+    if config.DISCORD_CHAT_CHANNEL_ID:
+        print(f"Chat is on in channel {config.DISCORD_CHAT_CHANNEL_ID}")
+    else:
+        print("Chat is off (no DISCORD_CHAT_CHANNEL_ID in .env)")
 
     # Find your server through the channel ID in .env.
     channel = client.get_channel(config.DISCORD_CHANNEL_ID)

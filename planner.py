@@ -15,6 +15,7 @@ A plan is a dict:
     "minimum": [1, 3],          # which goals (by number) make today count, 2-3
     "heads_up": "chem final mon",                    # "" if nothing to flag
     "stock_notes": [{"ticker": "NVDA", "note": "..."}],  # only if notable
+    "original_line": "...",  # Claude's own short line, sometimes used as the quote
     "source": "claude" or "fallback",
   }
 
@@ -25,9 +26,7 @@ message.py builds it straight from the calendar, so the times are exact.
 import json
 from datetime import timedelta
 
-import anthropic
-
-import config
+import claude
 
 MAX_GOALS = 6
 
@@ -56,7 +55,9 @@ minimum: the numbers (1 = first goal) of the 2 or 3 goals that would make today 
 
 heads_up: exactly one item, only if a big exam or major deadline is within the next 7 days and isn't already in the priorities or goals. Pick the single most important one, like "q-drop deadline tue 5pm". Otherwise "".
 
-stock_notes: for each stock, one short line only if the headlines show something genuinely notable happened (earnings, a big product launch, a major lawsuit). Otherwise leave it out. Only report what happened; never give buy or sell advice."""
+stock_notes: for each stock, one short line only if the headlines show something genuinely notable happened (earnings, a big product launch, a major lawsuit). Otherwise leave it out. Only report what happened; never give buy or sell advice.
+
+original_line: one short original line to end the message on, in her voice: something calm, true or a little funny about her day, under 15 words. It's yours, not a quote: no quotation marks, no author, and never pretend a real person said it. No inspirational-poster tone."""
 
 # The exact JSON shape Claude must reply with. The API enforces this shape.
 PLAN_SCHEMA = {
@@ -101,17 +102,10 @@ PLAN_SCHEMA = {
                 "additionalProperties": False,
             },
         },
+        "original_line": {"type": "string"},
     },
-    "required": ["day_note", "priorities", "goals", "minimum", "heads_up", "stock_notes"],
+    "required": ["day_note", "priorities", "goals", "minimum", "heads_up", "stock_notes", "original_line"],
     "additionalProperties": False,
-}
-
-# Models that accept the API's built-in "refusal fallback": if the model
-# declines a request, the API retries it on another model automatically.
-# Other models don't accept the setting, so it's only sent for these.
-MODELS_WITH_FALLBACK = {
-    "claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5",
-    "claude-fable-5-1", "claude-fable-5-2",
 }
 
 
@@ -131,17 +125,24 @@ def make_plan(today, events, goals_text, stocks, rollover, tasks):
     return plan
 
 
+def format_events(events):
+    """Calendar events as text lines for Claude. Also used by chat.py."""
+    if not events:
+        return "- (nothing)"
+    lines = []
+    for event in events:
+        clock = "all day" if event["all_day"] else event["start"].strftime("%I:%M %p")
+        repeats = " [repeats]" if event["recurring"] else ""
+        lines.append(f"- {event['start'].strftime('%a %b %d')} {clock}: {event['title']}{repeats}")
+    return "\n".join(lines)
+
+
 def _build_prompt(today, events, goals_text, stocks, rollover, tasks):
     """Put everything Claude needs into one plain-text message."""
     lines = [f"Today is {today.strftime('%A, %B %d, %Y')}.", ""]
 
     lines.append("Calendar, next 14 days ([repeats] usually means a class):")
-    for event in events:
-        clock = "all day" if event["all_day"] else event["start"].strftime("%I:%M %p")
-        repeats = " [repeats]" if event["recurring"] else ""
-        lines.append(f"- {event['start'].strftime('%a %b %d')} {clock}: {event['title']}{repeats}")
-    if not events:
-        lines.append("- (nothing)")
+    lines.append(format_events(events))
     lines.append("")
 
     rollover_date, unfinished = rollover
@@ -173,32 +174,9 @@ def _build_prompt(today, events, goals_text, stocks, rollover, tasks):
 
 
 def _ask_claude(today, events, goals_text, stocks, rollover, tasks):
-    if not config.ANTHROPIC_API_KEY:
-        raise RuntimeError("no ANTHROPIC_API_KEY in .env")
-
-    client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
-
-    # Settings for the API call. output_config makes Claude reply with
-    # JSON that matches PLAN_SCHEMA.
-    request = {
-        "model": config.CLAUDE_MODEL,
-        "max_tokens": 16000,
-        "system": SYSTEM_PROMPT,
-        "messages": [
-            {"role": "user", "content": _build_prompt(today, events, goals_text, stocks, rollover, tasks)}
-        ],
-        "output_config": {"format": {"type": "json_schema", "schema": PLAN_SCHEMA}},
-    }
-    if config.CLAUDE_MODEL in MODELS_WITH_FALLBACK:
-        request["betas"] = ["server-side-fallback-2026-07-01"]
-        request["fallbacks"] = "default"
-    response = client.beta.messages.create(**request)
-
-    if response.stop_reason != "end_turn":
-        # e.g. "max_tokens" (cut off) or "refusal" (declined)
-        raise RuntimeError(f"Claude stopped early: {response.stop_reason}")
-
-    text = next(block.text for block in response.content if block.type == "text")
+    prompt = _build_prompt(today, events, goals_text, stocks, rollover, tasks)
+    # json_schema makes Claude reply with JSON that matches PLAN_SCHEMA.
+    text = claude.ask(SYSTEM_PROMPT, [{"role": "user", "content": prompt}], json_schema=PLAN_SCHEMA)
     plan = json.loads(text)
     validate_plan(plan, valid_task_ids={task["id"] for task in tasks})
     return plan
@@ -287,4 +265,5 @@ def fallback_plan(today, events, goals_text, rollover, tasks):
         "minimum": list(range(1, min(len(goals), 2) + 1)),  # the first 1-2 goals
         "heads_up": "",
         "stock_notes": [],
+        "original_line": "",  # no AI, so no original line
     }

@@ -55,5 +55,12 @@ STOCKS = [
 # --- Private goals file (gitignored, you write it yourself) ---
 GOALS_FILE = "data/goals.md"
 
-# --- Database (gitignored): plans, goal check-offs, /add tasks ---
+# --- Your quote list (gitignored) ---
+QUOTES_FILE = "data/quotes.md"
+
+# --- Database (gitignored): plans, goal check-offs, /add tasks, chat ---
 DB_FILE = "data/sofiabot.db"
+
+# --- #chat channel (optional: chat is off until this is set) ---
+_chat_channel = os.getenv("DISCORD_CHAT_CHANNEL_ID", "").strip()
+DISCORD_CHAT_CHANNEL_ID = int(_chat_channel) if _chat_channel else None

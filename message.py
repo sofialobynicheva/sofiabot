@@ -13,6 +13,7 @@ The message looks like:
   today's goals    <- numbered to match the check-off buttons; the 2-3
                       "minimum" goals are marked (min), done ones crossed out
   stocks line, and a heads up line if needed
+  the daily quote, at the very end
 """
 
 import os
@@ -22,6 +23,7 @@ from zoneinfo import ZoneInfo
 import config
 import db
 import planner
+import quotes
 from sources import calendar, stocks
 
 
@@ -66,8 +68,8 @@ def replace_goal_line(content, old_line, new_line):
     return "\n".join(lines)
 
 
-def format_message(plan, events, quotes, today, user_id=""):
-    """Turn the plan, today's calendar and stock quotes into the message text."""
+def format_message(plan, events, stock_quotes, today, user_id="", daily_quote=""):
+    """Turn the plan, today's calendar, stock prices and quote into the message text."""
     lines = []
 
     # Header. The @mention makes Discord send you a phone notification.
@@ -103,9 +105,9 @@ def format_message(plan, events, quotes, today, user_id=""):
 
     # Stocks: price and daily change, plus a note only if Claude found one.
     notes = {note["ticker"]: note["note"] for note in plan["stock_notes"]}
-    if quotes:
+    if stock_quotes:
         lines.append("")
-    for quote in quotes:
+    for quote in stock_quotes:
         sign = "+" if quote["change_pct"] >= 0 else "-"
         line = f"{quote['ticker']} ${quote['price']:.2f} {sign}{abs(quote['change_pct']):.1f}%"
         if quote["ticker"] in notes:
@@ -119,6 +121,10 @@ def format_message(plan, events, quotes, today, user_id=""):
         lines.append("")
         lines.append("_(claude was unavailable, so this is a simple deadline-sorted plan)_")
 
+    if daily_quote:
+        lines.append("")
+        lines.append(daily_quote)
+
     return "\n".join(lines)
 
 
@@ -130,16 +136,19 @@ def make_today():
     today = datetime.now(ZoneInfo(config.TIMEZONE)).date()
     events = calendar.get_upcoming_events(config.CALENDAR_ICAL_URLS, config.TIMEZONE)
     goals_text = read_goals_file()
-    quotes = stocks.get_quotes(config.STOCKS)
+    stock_quotes = stocks.get_quotes(config.STOCKS)
     rollover = db.get_rollover(today)
     tasks = db.get_open_tasks()
-    plan = planner.make_plan(today, events, goals_text, quotes, rollover, tasks)
-    return {"today": today, "events": events, "quotes": quotes, "plan": plan}
+    plan = planner.make_plan(today, events, goals_text, stock_quotes, rollover, tasks)
+    daily_quote = quotes.pick_daily_quote(plan["original_line"])
+    return {"today": today, "events": events, "stock_quotes": stock_quotes,
+            "plan": plan, "daily_quote": daily_quote}
 
 
 def build_morning_message():
     """Make today's plan and return just the message text (for preview.py)."""
     data = make_today()
     return format_message(
-        data["plan"], data["events"], data["quotes"], data["today"], config.DISCORD_USER_ID
+        data["plan"], data["events"], data["stock_quotes"], data["today"],
+        config.DISCORD_USER_ID, data["daily_quote"],
     )
