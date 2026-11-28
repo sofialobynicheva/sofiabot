@@ -58,6 +58,9 @@ GOALS_FILE = "data/goals.md"
 # --- Your quote list (gitignored) ---
 QUOTES_FILE = "data/quotes.md"
 
+# --- Your updates from #chat: scores, progress, how you feel (gitignored) ---
+UPDATES_FILE = "data/updates.md"
+
 # --- Database (gitignored): plans, goal check-offs, /add tasks, chat ---
 DB_FILE = "data/sofiabot.db"
 

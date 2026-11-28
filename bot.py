@@ -207,7 +207,10 @@ async def on_message(msg: discord.Message):
     async with msg.channel.typing():
         try:
             # chat.reply() is slow, ordinary code, so it runs in a separate thread.
-            answer = await asyncio.to_thread(chat.reply, text)
+            answer, saved = await asyncio.to_thread(chat.reply, text)
+            if saved:
+                # Show exactly what went into data/updates.md.
+                answer += f"\n-# saved update: {saved.lstrip('- ')}"
         except Exception as error:
             print(f"Chat failed: {error!r}")
             answer = f"sorry, couldn't answer that: {error}"

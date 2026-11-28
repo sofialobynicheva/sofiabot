@@ -16,7 +16,7 @@ Sent at 7:00 AM to a channel in my private Discord server, @mentioning me so I g
   1. **Header:** the date, plus a short note if it's a special day (like a redefined day).
   2. **"today":** my classes with times (from the calendar's repeating events) plus anything due today. Built straight from the calendar, not by Claude, so times are exact.
   3. **"top 3 priorities":** the 3 things that matter most right now, each with a why of about 5 words (exam soon, grade at risk, big deadline). The planner actually analyzes: on heavy exam days all 3 are exams and side projects drop out. It uses the "Class notes" section of `data/goals.md` (grading policies, scores so far) to judge what matters most. My long-term goal (transfer) only gets a slot when it's actually urgent.
-  4. **"today's goals":** small concrete tasks for TODAY that say what to actually do ("10 engr practice problems", not "engr exam prep"). Max about 6. No filler or redundant steps like "check your answers" or "review what you missed". The 2-3 goals that make today count if done (the "minimum to call today productive") are marked "(min)" in place, not repeated as a separate list.
+  4. **"today's goals":** small concrete tasks for TODAY that say what to actually do ("chem practice exam 2, first half", not "chem exam prep"). Tasks are sized from the real resources listed in my class notes (practice exams, problem sets, chapters, webassigns), never invented numbers. Max about 6. No filler or redundant steps like "check your answers" or "review what you missed". The 2-3 goals that make today count if done (the "minimum to call today productive") are marked "(min)" in place, not repeated as a separate list.
   5. **Stocks line:** for each ticker in the watchlist (default `NVDA`), the price and daily % change, plus a short note only if something notable happened. No emoji. It just reports and never gives buy/sell advice.
 - **"heads up":** exactly one item, only if a big exam or deadline is within 7 days and isn't already mentioned. (There's no "coming up" list.)
 
@@ -35,7 +35,7 @@ top 3 priorities
 3. math webassign 12 (due tonight)
 
 today's goals
-- 10 engr practice problems (min)
+- engr practice exam 2, first half (min)
 - chem ch. 9 problems 1-15
 - gas laws formula sheet
 - finish webassign 12 (min)
@@ -57,13 +57,14 @@ heads up: math final mon
 - **Calendar:** Google Calendar is the master calendar. It's read through its secret iCal address, so no Google login or OAuth is needed. Support a list of iCal URLs in `.env` so a Canvas calendar feed can be added directly too. (Getting the calendar accurate is a separate job I'm doing by hand.)
 - **Private goals file:** `data/goals.md`, which is gitignored. Plain text I write myself: long-term goals, the main long-term goal, steps/deadlines for each, and a "Class notes" section (grading policies, scores so far per class).
 - **Grades:** Canvas access tokens are disabled at my school, so there's no grade fetching. The class notes in `data/goals.md` are the grade source.
+- **Updates file (milestone 6):** `data/updates.md`, gitignored. Dated lines from what I tell the bot in #chat (scores, finished work, how I'm feeling, schedule changes), like `- 2026-11-28: chem exam 2: 85`.
 - **Quotes file (milestone 6):** `data/quotes.md`, gitignored. My own list of quotes, one per line, with an optional author. I can edit it by hand, or add to it with `/quote` or "add quote: ..." in #chat.
 - **Database:** SQLite at `data/sofiabot.db`, also gitignored. Stores daily plans, items, done state, and history, plus chat messages and the chat summary (milestone 6).
 - **Stocks:** a free data source (e.g. `yfinance`). If it fails, skip the section and don't crash.
 
 ## Planner
 - Uses the Claude API (`anthropic` Python SDK). The model is set by `CLAUDE_MODEL` in `.env` (default `claude-sonnet-5-5`).
-- **Input:** today's date, calendar events for the next 14 days, unfinished items from previous days, my `/add` tasks, and the goals file.
+- **Input:** today's date, calendar events for the next 14 days, unfinished items from previous days, my `/add` tasks, my updates from the last 14 days, and the goals file. Updates are newer than the goals file, so they win when they disagree; a "sick, go easy" update makes that day's plan lighter.
 - **Output:** strict JSON: a day note, exactly 3 priorities (title + short why), today's goals (max ~6), which 2-3 goals are the minimum (shown as "(min)"), an optional heads-up, and stock notes. Validate it.
 - **Fallback:** if the API call or validation fails, build a simple deadline-sorted plan without AI in the same format, so a message always goes out.
 - The planner's system prompt has to enforce the message rules above (my voice, exactly 3 priorities, concrete tasks, no redundancy, grade-aware analysis, long-term goal only when urgent).
@@ -98,6 +99,7 @@ data/               # gitignored: goals.md, sofiabot.db
    - **Daily quote** at the very end of the morning message. Mix two sources: about 2 days in 3, a quote from my list in `data/quotes.md`; about 1 day in 3, a short original line written by Claude. Claude's lines are never made-up quotes attributed to a real person. If the list is missing or empty, always use a Claude line. If Claude is unavailable, use the list, or skip the quote if the list is empty too.
    - **`/quote <text> [author]`** saves a quote from Discord by appending it to `data/quotes.md`. The bot confirms it was saved.
    - **#chat channel** where I can talk to the bot. It answers using today's plan, `data/goals.md` (including the class notes) and the calendar, in the same casual voice as the morning message. It only replies in that channel. Saying "add quote: ..." there saves that quote to `data/quotes.md`, same as `/quote`; text after " - " is the author ("add quote: stay hungry - steve jobs"). This needs a new `.env` key, `DISCORD_CHAT_CHANNEL_ID`, and the Message Content intent turned on in the Discord Developer Portal so the bot can read my messages.
+   - **Updates in #chat:** when I tell it things like "chem exam 2 was an 85", "finished ch 11" or "i'm sick today, go easy", it saves a short dated line to `data/updates.md` and shows me exactly what it saved. Questions and small talk aren't saved. The planner and chat read the last 14 days of updates.
    - **Chat memory:** chat remembers previous conversations. Messages are saved in the SQLite database in `data/` (gitignored). Each reply sends Claude only the recent messages plus a short running summary of older ones, so it stays cheap. The summary is updated as messages age out of the recent window.
 7. **Later, maybe:** a small web dashboard on the Pi for editing goals and tasks.
 

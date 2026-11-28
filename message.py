@@ -2,7 +2,7 @@
 message.py: builds the morning message.
 
 make_today() collects everything (calendar, goals file, stocks, yesterday's
-unfinished goals, /add tasks) and asks the planner for today's plan.
+unfinished goals, /add tasks, your recent #chat updates) and asks the planner for today's plan.
 format_message() turns that into the Discord message text.
 /plan in bot.py and preview.py both use these, so they always match.
 
@@ -24,6 +24,7 @@ import config
 import db
 import planner
 import quotes
+import updates
 from sources import calendar, stocks
 
 
@@ -139,7 +140,8 @@ def make_today():
     stock_quotes = stocks.get_quotes(config.STOCKS)
     rollover = db.get_rollover(today)
     tasks = db.get_open_tasks()
-    plan = planner.make_plan(today, events, goals_text, stock_quotes, rollover, tasks)
+    recent = updates.recent_updates(today)
+    plan = planner.make_plan(today, events, goals_text, stock_quotes, rollover, tasks, recent)
     daily_quote = quotes.pick_daily_quote(plan["original_line"])
     return {"today": today, "events": events, "stock_quotes": stock_quotes,
             "plan": plan, "daily_quote": daily_quote}

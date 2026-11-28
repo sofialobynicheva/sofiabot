@@ -9,7 +9,7 @@ A plan is a dict:
   {
     "day_note": "redefined day, monday schedule",   # "" on a normal day
     "priorities": [{"title": "engr exam", "why": "it's tomorrow, 25% of grade"}, ...],  # 3
-    "goals": [{"text": "10 engr practice problems", "task_id": 0}, ...],
+    "goals": [{"text": "chem practice exam 2, first half", "task_id": 0}, ...],
                 # today's tasks, up to 6. task_id links a goal to an /add
                 # task (0 = not from a task), so checking it off closes the task.
     "minimum": [1, 3],          # which goals (by number) make today count, 2-3
@@ -45,11 +45,18 @@ priorities: exactly 3, the things that matter most right now, most important fir
 - Her long-term goals (like transfer) only get a priority slot when they're actually urgent, e.g. an application deadline is close.
 - "why" is about 5 words, never more: "exam wed, 25% of grade", "grade at risk, 68%", "due tonight". Pick the one reason that matters most; don't list extra details like study sessions or browser requirements.
 
-goals: small concrete tasks for TODAY, at most 6. Say what to actually do: "10 engr practice problems", not "engr exam prep"; "redo quiz 4 problems", not "study chem". They should mostly serve the priorities. No filler or redundant steps like "review your notes", "check your answers" or "review what you missed". Don't list her classes; she already sees those. If a goal comes from one of her added tasks, set its task_id to that task's number; otherwise task_id is 0.
+goals: small concrete tasks for TODAY, at most 6. Say what to actually do, not a vague area: "chem practice exam 2, first half" instead of "chem exam prep"; "pols ch 9 reading + outline" instead of "study pols"; "math webassign 13, problems 1-8" instead of "math homework". They should mostly serve the priorities. Vary how you phrase tasks; don't fall into a template. No filler or redundant steps like "review your notes", "check your answers" or "review what you missed". Don't list her classes; she already sees those. If a goal comes from one of her added tasks, set its task_id to that task's number; otherwise task_id is 0.
+
+Size tasks from real resources. Her class notes list what each class actually has (practice exams, problem sets, study guides, chapters, webassigns). Build tasks from those, using their real names and counts. Never invent numbers: if the notes don't say how many problems there are, say "practice exam 2" or "the ch 11 problem set", not "10 problems".
 
 Unfinished from her last plan: goals she didn't check off. Carry one into today's goals if it still matters (maybe reworded or made smaller); drop it if it's no longer relevant. Don't guilt-trip her about it.
 
 Added tasks: one-off tasks she added herself. Treat them like deadlines when picking priorities and goals.
+
+Recent updates: things she told the bot in the last two weeks, newest last. They're more current than her goals file, so they win when they disagree:
+- A score ("chem exam 2: 85") updates the grade picture: re-judge whether that class is at risk.
+- Finished work ("finished ch 11") shouldn't show up as a goal again.
+- How she's doing ("sick today, go easy", "slept 4 hours") matters for the day it's about: on a rough day, make it lighter (fewer, smaller goals, and a minimum that's genuinely doable), but keep anything due that day.
 
 minimum: the numbers (1 = first goal) of the 2 or 3 goals that would make today count if she only did those.
 
@@ -109,14 +116,15 @@ PLAN_SCHEMA = {
 }
 
 
-def make_plan(today, events, goals_text, stocks, rollover, tasks):
+def make_plan(today, events, goals_text, stocks, rollover, tasks, recent_updates):
     """
     Return today's plan. Never raises: falls back to a no-AI plan.
-    rollover = (date of the last plan, [unfinished goal texts])
-    tasks    = open /add tasks from db.get_open_tasks()
+    rollover       = (date of the last plan, [unfinished goal texts])
+    tasks          = open /add tasks from db.get_open_tasks()
+    recent_updates = dated lines from data/updates.md (the no-AI plan ignores them)
     """
     try:
-        plan = _ask_claude(today, events, goals_text, stocks, rollover, tasks)
+        plan = _ask_claude(today, events, goals_text, stocks, rollover, tasks, recent_updates)
         plan["source"] = "claude"
     except Exception as error:
         print(f"Warning: Claude planner failed, using the simple plan: {error}")
@@ -137,7 +145,7 @@ def format_events(events):
     return "\n".join(lines)
 
 
-def _build_prompt(today, events, goals_text, stocks, rollover, tasks):
+def _build_prompt(today, events, goals_text, stocks, rollover, tasks, recent_updates):
     """Put everything Claude needs into one plain-text message."""
     lines = [f"Today is {today.strftime('%A, %B %d, %Y')}.", ""]
 
@@ -159,6 +167,11 @@ def _build_prompt(today, events, goals_text, stocks, rollover, tasks):
             lines.append(f"- task {task['id']}: {task['text']} (added {task['added_on']}{due})")
         lines.append("")
 
+    if recent_updates:
+        lines.append("Recent updates:")
+        lines.extend(recent_updates)
+        lines.append("")
+
     lines.append("Goals file:")
     lines.append(goals_text or "(no goals file yet)")
     lines.append("")
@@ -173,8 +186,8 @@ def _build_prompt(today, events, goals_text, stocks, rollover, tasks):
     return "\n".join(lines)
 
 
-def _ask_claude(today, events, goals_text, stocks, rollover, tasks):
-    prompt = _build_prompt(today, events, goals_text, stocks, rollover, tasks)
+def _ask_claude(today, events, goals_text, stocks, rollover, tasks, recent_updates):
+    prompt = _build_prompt(today, events, goals_text, stocks, rollover, tasks, recent_updates)
     # json_schema makes Claude reply with JSON that matches PLAN_SCHEMA.
     text = claude.ask(SYSTEM_PROMPT, [{"role": "user", "content": prompt}], json_schema=PLAN_SCHEMA)
     plan = json.loads(text)

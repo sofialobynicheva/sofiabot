@@ -9,8 +9,9 @@ A personal Discord bot that sends me a short plan every morning. The full design
 | `bot.py` | The Discord bot: slash commands (`/ping`, `/plan`, `/add`, `/quote`), check-off buttons, the 7:00 job and #chat. |
 | `db.py` | SQLite memory in `data/sofiabot.db`: plan history, goal check-offs, `/add` tasks, rollover, chat history and summary. |
 | `claude.py` | The one place that calls the Claude API (used by the planner and chat). |
-| `chat.py` | Answers messages in #chat using your plan, goals, class notes, calendar and chat memory. |
+| `chat.py` | Answers messages in #chat using your plan, goals, class notes, calendar, updates and chat memory, and saves updates you give it. |
 | `quotes.py` | Your quote list (`data/quotes.md`): picks the daily quote and saves new ones. |
+| `updates.py` | Your updates from #chat (`data/updates.md`): saves them with the date and reads the recent ones for the planner and chat. |
 | `config.py` | Loads settings from `.env` so every other file reads them from one place. |
 | `sources/calendar.py` | Downloads the iCal feeds and returns the upcoming events as one sorted list. |
 | `sources/stocks.py` | Gets price, daily % change and headlines for each ticker in `STOCKS`. |
@@ -108,4 +109,4 @@ sudo systemctl restart sofiabot
 
 ### Editing goals, quotes or .env on the Pi
 
-Your goals and quotes now live on the Pi. Edit them there with `nano ~/sofiabot/data/goals.md` or `nano ~/sofiabot/data/quotes.md` (one quote per line, author after " - ") (save: Ctrl+O, Enter; quit: Ctrl+X). The bot reads them fresh each time, so no restart is needed. After editing `.env`, restart the bot.
+Your goals and quotes now live on the Pi. Edit them there with `nano ~/sofiabot/data/goals.md`, `nano ~/sofiabot/data/quotes.md` (one quote per line, author after " - ") or `nano ~/sofiabot/data/updates.md` (to fix or delete an update) (save: Ctrl+O, Enter; quit: Ctrl+X). The bot reads them fresh each time, so no restart is needed. After editing `.env`, restart the bot.
