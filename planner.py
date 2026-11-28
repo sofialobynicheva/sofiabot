@@ -9,7 +9,9 @@ A plan is a dict:
   {
     "day_note": "redefined day, monday schedule",   # "" on a normal day
     "priorities": [{"title": "engr exam", "why": "it's tomorrow, 25% of grade"}, ...],  # 3
-    "goals": ["10 engr practice problems", ...],     # today's tasks, up to 6
+    "goals": [{"text": "10 engr practice problems", "task_id": 0}, ...],
+                # today's tasks, up to 6. task_id links a goal to an /add
+                # task (0 = not from a task), so checking it off closes the task.
     "minimum": [1, 3],          # which goals (by number) make today count, 2-3
     "heads_up": "chem final mon",                    # "" if nothing to flag
     "stock_notes": [{"ticker": "NVDA", "note": "..."}],  # only if notable
@@ -44,7 +46,11 @@ priorities: exactly 3, the things that matter most right now, most important fir
 - Her long-term goals (like transfer) only get a priority slot when they're actually urgent, e.g. an application deadline is close.
 - "why" is about 5 words, never more: "exam wed, 25% of grade", "grade at risk, 68%", "due tonight". Pick the one reason that matters most; don't list extra details like study sessions or browser requirements.
 
-goals: small concrete tasks for TODAY, at most 6. Say what to actually do: "10 engr practice problems", not "engr exam prep"; "redo quiz 4 problems", not "study chem". They should mostly serve the priorities. No filler or redundant steps like "review your notes", "check your answers" or "review what you missed". Don't list her classes; she already sees those.
+goals: small concrete tasks for TODAY, at most 6. Say what to actually do: "10 engr practice problems", not "engr exam prep"; "redo quiz 4 problems", not "study chem". They should mostly serve the priorities. No filler or redundant steps like "review your notes", "check your answers" or "review what you missed". Don't list her classes; she already sees those. If a goal comes from one of her added tasks, set its task_id to that task's number; otherwise task_id is 0.
+
+Unfinished from her last plan: goals she didn't check off. Carry one into today's goals if it still matters (maybe reworded or made smaller); drop it if it's no longer relevant. Don't guilt-trip her about it.
+
+Added tasks: one-off tasks she added herself. Treat them like deadlines when picking priorities and goals.
 
 minimum: the numbers (1 = first goal) of the 2 or 3 goals that would make today count if she only did those.
 
@@ -69,7 +75,18 @@ PLAN_SCHEMA = {
                 "additionalProperties": False,
             },
         },
-        "goals": {"type": "array", "items": {"type": "string"}},
+        "goals": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "task_id": {"type": "integer"},
+                },
+                "required": ["text", "task_id"],
+                "additionalProperties": False,
+            },
+        },
         "minimum": {"type": "array", "items": {"type": "integer"}},
         "heads_up": {"type": "string"},
         "stock_notes": {
@@ -98,19 +115,23 @@ MODELS_WITH_FALLBACK = {
 }
 
 
-def make_plan(today, events, goals_text, stocks):
-    """Return today's plan. Never raises: falls back to a no-AI plan."""
+def make_plan(today, events, goals_text, stocks, rollover, tasks):
+    """
+    Return today's plan. Never raises: falls back to a no-AI plan.
+    rollover = (date of the last plan, [unfinished goal texts])
+    tasks    = open /add tasks from db.get_open_tasks()
+    """
     try:
-        plan = _ask_claude(today, events, goals_text, stocks)
+        plan = _ask_claude(today, events, goals_text, stocks, rollover, tasks)
         plan["source"] = "claude"
     except Exception as error:
         print(f"Warning: Claude planner failed, using the simple plan: {error}")
-        plan = fallback_plan(today, events, goals_text)
+        plan = fallback_plan(today, events, goals_text, rollover, tasks)
         plan["source"] = "fallback"
     return plan
 
 
-def _build_prompt(today, events, goals_text, stocks):
+def _build_prompt(today, events, goals_text, stocks, rollover, tasks):
     """Put everything Claude needs into one plain-text message."""
     lines = [f"Today is {today.strftime('%A, %B %d, %Y')}.", ""]
 
@@ -122,6 +143,20 @@ def _build_prompt(today, events, goals_text, stocks):
     if not events:
         lines.append("- (nothing)")
     lines.append("")
+
+    rollover_date, unfinished = rollover
+    if unfinished:
+        lines.append(f"Unfinished from her last plan ({rollover_date}):")
+        for text in unfinished:
+            lines.append(f"- {text}")
+        lines.append("")
+
+    if tasks:
+        lines.append("Added tasks:")
+        for task in tasks:
+            due = f", due: {task['due']}" if task["due"] else ""
+            lines.append(f"- task {task['id']}: {task['text']} (added {task['added_on']}{due})")
+        lines.append("")
 
     lines.append("Goals file:")
     lines.append(goals_text or "(no goals file yet)")
@@ -137,7 +172,7 @@ def _build_prompt(today, events, goals_text, stocks):
     return "\n".join(lines)
 
 
-def _ask_claude(today, events, goals_text, stocks):
+def _ask_claude(today, events, goals_text, stocks, rollover, tasks):
     if not config.ANTHROPIC_API_KEY:
         raise RuntimeError("no ANTHROPIC_API_KEY in .env")
 
@@ -150,7 +185,7 @@ def _ask_claude(today, events, goals_text, stocks):
         "max_tokens": 16000,
         "system": SYSTEM_PROMPT,
         "messages": [
-            {"role": "user", "content": _build_prompt(today, events, goals_text, stocks)}
+            {"role": "user", "content": _build_prompt(today, events, goals_text, stocks, rollover, tasks)}
         ],
         "output_config": {"format": {"type": "json_schema", "schema": PLAN_SCHEMA}},
     }
@@ -165,15 +200,22 @@ def _ask_claude(today, events, goals_text, stocks):
 
     text = next(block.text for block in response.content if block.type == "text")
     plan = json.loads(text)
-    validate_plan(plan)
+    validate_plan(plan, valid_task_ids={task["id"] for task in tasks})
     return plan
 
 
-def validate_plan(plan):
+def validate_plan(plan, valid_task_ids):
     """Check the rules the JSON schema can't enforce. Raises ValueError if broken."""
     if len(plan["priorities"]) != 3:
         raise ValueError(f"expected 3 priorities, got {len(plan['priorities'])}")
-    goals = [goal.strip() for goal in plan["goals"] if goal.strip()]
+    goals = []
+    for goal in plan["goals"]:
+        if not goal["text"].strip():
+            continue
+        # A task_id that isn't one of the open tasks means "not from a task".
+        if goal["task_id"] not in valid_task_ids:
+            goal["task_id"] = 0
+        goals.append(goal)
     if not goals:
         raise ValueError("no goals for today")
     if len(goals) > MAX_GOALS:
@@ -195,12 +237,13 @@ def _main_goal(goals_text):
     return None
 
 
-def fallback_plan(today, events, goals_text):
+def fallback_plan(today, events, goals_text, rollover, tasks):
     """
     A simple plan without AI. It can't read grades or judge importance, so:
     priorities = the 3 soonest one-off calendar items (repeating events
     are skipped, since those are usually classes), topped up with the main
-    goal if there are fewer than 3. Goals = one task per priority.
+    goal if there are fewer than 3. Goals = one per priority, then your
+    /add tasks, then yesterday's unfinished goals, up to 6.
     """
     deadlines = [event for event in events if not event["recurring"]]
 
@@ -209,21 +252,29 @@ def fallback_plan(today, events, goals_text):
     for event in deadlines[:3]:
         if event["start"].date() == today:
             why = "due today"
-            goals.append(f"finish {event['title']}")
+            goals.append({"text": f"finish {event['title']}", "task_id": 0})
         else:
             why = event["start"].strftime("%a").lower()
-            goals.append(f"work on {event['title']}")
+            goals.append({"text": f"work on {event['title']}", "task_id": 0})
         priorities.append({"title": event["title"], "why": why})
 
     main_goal = _main_goal(goals_text)
     if main_goal and len(priorities) < 3:
         priorities.append({"title": main_goal, "why": "main goal"})
-        goals.append(f"one small step on {main_goal}")
+        goals.append({"text": f"one small step on {main_goal}", "task_id": 0})
 
-    # Nothing on the calendar and no main goal: still send something.
-    if not goals:
-        goals = ["pick one thing to get done today"]
+    for task in tasks:
+        due = f" (due {task['due']})" if task["due"] else ""
+        goals.append({"text": task["text"] + due, "task_id": task["id"]})
+    for text in rollover[1]:
+        goals.append({"text": text, "task_id": 0})
+    goals = goals[:MAX_GOALS]
+
+    # Nothing on the calendar, no main goal or no tasks: still send something.
+    if not priorities:
         priorities = [{"title": "nothing urgent on the calendar", "why": ""}]
+    if not goals:
+        goals = [{"text": "pick one thing to get done today", "task_id": 0}]
 
     return {
         "day_note": "",

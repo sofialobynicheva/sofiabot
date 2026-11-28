@@ -1,16 +1,17 @@
 """
 message.py: builds the morning message.
 
-build_morning_message() collects everything (calendar, goals file, stocks),
-asks the planner for today's plan, and returns the Discord message text.
-Both /plan in bot.py and preview.py call it, so they always show the
-same thing.
+make_today() collects everything (calendar, goals file, stocks, yesterday's
+unfinished goals, /add tasks) and asks the planner for today's plan.
+format_message() turns that into the Discord message text.
+/plan in bot.py and preview.py both use these, so they always match.
 
 The message looks like:
   sat nov 28 · redefined day, monday schedule
   today            <- classes and things due today, from the calendar
   top 3 priorities <- from the planner
-  today's goals    <- the 2-3 "minimum" goals are marked (min)
+  today's goals    <- numbered to match the check-off buttons; the 2-3
+                      "minimum" goals are marked (min), done ones crossed out
   stocks line, and a heads up line if needed
 """
 
@@ -19,6 +20,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import config
+import db
 import planner
 from sources import calendar, stocks
 
@@ -34,6 +36,34 @@ def read_goals_file():
 def _clock(moment):
     """Format a time like "9:05 am"."""
     return moment.strftime("%I:%M %p").lstrip("0").lower()
+
+
+def goal_line(number, text, is_min, done):
+    """
+    One line of "today's goals", e.g. "2. 10 chem problems (min)".
+    Done goals are crossed out with Discord's ~~strikethrough~~.
+    bot.py uses this too, to find and update the line when you click a button.
+    """
+    shown = f"~~{text}~~" if done else text
+    mark = " (min)" if is_min else ""
+    return f"{number}. {shown}{mark}"
+
+
+def replace_goal_line(content, old_line, new_line):
+    """
+    Swap one line under "today's goals" in a posted message. Only whole
+    lines below that header are checked, so a priority line that starts
+    the same way (e.g. "1. engr exam (exam wed)") is never touched.
+    """
+    lines = content.split("\n")
+    in_goals = False
+    for i, line in enumerate(lines):
+        if line == "**today's goals**":
+            in_goals = True
+        elif in_goals and line == old_line:
+            lines[i] = new_line
+            break
+    return "\n".join(lines)
 
 
 def format_message(plan, events, quotes, today, user_id=""):
@@ -65,13 +95,11 @@ def format_message(plan, events, quotes, today, user_id=""):
         why = f" ({priority['why']})" if priority["why"] else ""
         lines.append(f"{number}. {priority['title']}{why}")
 
-    # Today's goals. The "minimum to call today productive" goals are
-    # marked "(min)" in place instead of being listed a second time.
+    # Today's goals, numbered to match the buttons under the message.
     lines.append("")
     lines.append("**today's goals**")
     for number, goal in enumerate(plan["goals"], start=1):
-        mark = " (min)" if number in plan["minimum"] else ""
-        lines.append(f"- {goal}{mark}")
+        lines.append(goal_line(number, goal["text"], number in plan["minimum"], done=False))
 
     # Stocks: price and daily change, plus a note only if Claude found one.
     notes = {note["ticker"]: note["note"] for note in plan["stock_notes"]}
@@ -94,11 +122,24 @@ def format_message(plan, events, quotes, today, user_id=""):
     return "\n".join(lines)
 
 
-def build_morning_message():
-    """Collect all the data, make the plan, and return the message text."""
+def make_today():
+    """
+    Collect all the data and make today's plan. Doesn't save anything:
+    bot.py saves the plan when it posts it, and preview.py never does.
+    """
     today = datetime.now(ZoneInfo(config.TIMEZONE)).date()
     events = calendar.get_upcoming_events(config.CALENDAR_ICAL_URLS, config.TIMEZONE)
     goals_text = read_goals_file()
     quotes = stocks.get_quotes(config.STOCKS)
-    plan = planner.make_plan(today, events, goals_text, quotes)
-    return format_message(plan, events, quotes, today, config.DISCORD_USER_ID)
+    rollover = db.get_rollover(today)
+    tasks = db.get_open_tasks()
+    plan = planner.make_plan(today, events, goals_text, quotes, rollover, tasks)
+    return {"today": today, "events": events, "quotes": quotes, "plan": plan}
+
+
+def build_morning_message():
+    """Make today's plan and return just the message text (for preview.py)."""
+    data = make_today()
+    return format_message(
+        data["plan"], data["events"], data["quotes"], data["today"], config.DISCORD_USER_ID
+    )

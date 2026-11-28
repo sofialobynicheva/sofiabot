@@ -54,3 +54,6 @@ STOCKS = [
 
 # --- Private goals file (gitignored, you write it yourself) ---
 GOALS_FILE = "data/goals.md"
+
+# --- Database (gitignored): plans, goal check-offs, /add tasks ---
+DB_FILE = "data/sofiabot.db"

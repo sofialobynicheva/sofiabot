@@ -3,28 +3,100 @@ bot.py: the Discord bot itself.
 
 Run it with:  python bot.py
 
-Right now it answers /ping and /plan. Later milestones add /add, the
-check-off buttons and the 7:00 AM daily job here.
+It answers /ping, /plan and /add, and handles the check-off buttons under
+each plan. Milestone 5 adds the 7:00 AM daily job here.
 """
 
 import asyncio
+from datetime import datetime
+from typing import Optional
+from zoneinfo import ZoneInfo
 
 import discord
 from discord import app_commands
 
 import config
+import db
 import message
 
 # "Intents" tell Discord which events the bot wants to receive.
-# The defaults are enough for slash commands.
+# The defaults are enough for slash commands and buttons.
 intents = discord.Intents.default()
 
 # The client is the connection to Discord.
 client = discord.Client(intents=intents)
 
-# The command tree holds the slash commands (/ping, and later /plan and /add).
+# The command tree holds the slash commands (/ping, /plan, /add).
 tree = app_commands.CommandTree(client)
 
+
+# --- Check-off buttons ---
+
+class GoalButton(discord.ui.DynamicItem[discord.ui.Button], template=r"goal:(?P<item_id>\d+)"):
+    """
+    One numbered button per goal in "today's goals". Grey = not done,
+    green = done. Clicking it toggles the goal.
+
+    Why "DynamicItem": every button has an ID like "goal:42", where 42 is
+    the goal's row in the database. After a restart, discord.py matches
+    clicks on old messages against the pattern above and rebuilds the
+    button from the database, so buttons keep working forever.
+    """
+
+    def __init__(self, item_id, number, done):
+        super().__init__(
+            discord.ui.Button(
+                label=str(number),
+                style=discord.ButtonStyle.success if done else discord.ButtonStyle.secondary,
+                custom_id=f"goal:{item_id}",
+            )
+        )
+        self.item_id = item_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        """Called by discord.py when a button is clicked: rebuild it from its ID."""
+        item_id = int(match["item_id"])
+        goal = db.get_item(item_id)
+        if goal is None:
+            return cls(item_id, 0, False)  # unknown goal; callback says so
+        return cls(item_id, goal["number"], goal["done"])
+
+    async def callback(self, interaction):
+        """Runs when the button is clicked."""
+        before = db.get_item(self.item_id)
+        if before is None:
+            await interaction.response.send_message(
+                "can't find that goal anymore (was the database reset?)", ephemeral=True
+            )
+            return
+        after = db.toggle_item(self.item_id)
+
+        # Cross out (or un-cross) the goal's line in the message text.
+        old_line = message.goal_line(before["number"], before["text"], before["is_min"], before["done"])
+        new_line = message.goal_line(after["number"], after["text"], after["is_min"], after["done"])
+        content = message.replace_goal_line(interaction.message.content, old_line, new_line)
+
+        # Redraw all the buttons so the clicked one changes color.
+        view = goal_buttons(db.get_plan_items(after["plan_id"]))
+        await interaction.response.edit_message(content=content, view=view)
+
+
+def goal_buttons(items):
+    """Build the row(s) of buttons for a plan's goal items."""
+    # timeout=None: the buttons never expire.
+    view = discord.ui.View(timeout=None)
+    for item in items:
+        view.add_item(GoalButton(item["id"], item["number"], item["done"]))
+    return view
+
+
+# Tell discord.py to route clicks on any "goal:<id>" button to GoalButton,
+# including buttons on messages sent before the bot restarted.
+client.add_dynamic_items(GoalButton)
+
+
+# --- Slash commands ---
 
 @tree.command(name="ping", description="Check that SofiaBot is alive")
 async def ping(interaction: discord.Interaction):
@@ -38,16 +110,36 @@ async def plan(interaction: discord.Interaction):
     # Building the plan takes a few seconds, but Discord expects a reply
     # within 3. defer() shows "SofiaBot is thinking..." to buy time.
     await interaction.response.defer(thinking=True)
-    # build_morning_message() is slow, ordinary (not async) code. Running it
-    # in a separate thread keeps the bot responsive while it works.
     try:
-        text = await asyncio.to_thread(message.build_morning_message)
+        # make_today() is slow, ordinary (not async) code. Running it in a
+        # separate thread keeps the bot responsive while it works.
+        data = await asyncio.to_thread(message.make_today)
+        # Save the plan so the buttons, rollover and history work.
+        items = db.save_plan(data["today"], data["plan"])
+        text = message.format_message(
+            data["plan"], data["events"], data["quotes"], data["today"], config.DISCORD_USER_ID
+        )
+        await interaction.followup.send(text, view=goal_buttons(items))
     except Exception as error:
         # Without this, a crash would leave Discord "thinking" forever.
         print(f"/plan failed: {error!r}")
-        text = f"Sorry, making the plan failed: {error}"
-    await interaction.followup.send(text)
+        await interaction.followup.send(f"sorry, making the plan failed: {error}")
 
+
+@tree.command(name="add", description="Add a one-off task for the planner")
+@app_commands.describe(
+    task="what to do, e.g. email prof about the lab",
+    due="when it's due, e.g. fri or dec 3 (optional)",
+)
+async def add(interaction: discord.Interaction, task: str, due: Optional[str] = None):
+    today = datetime.now(ZoneInfo(config.TIMEZONE)).date()
+    due = (due or "").strip()
+    db.add_task(task.strip(), due, today)
+    due_text = f" (due {due})" if due else ""
+    await interaction.response.send_message(f"added: {task.strip()}{due_text}")
+
+
+# --- Startup ---
 
 @client.event
 async def on_ready():
