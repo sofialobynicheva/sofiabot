@@ -12,6 +12,7 @@ The message looks like:
   top 3 priorities <- from the planner
   today's goals    <- numbered to match the check-off buttons; the 2-3
                       "minimum" goals are marked (min), done ones crossed out
+  questions        <- only if the planner needs something from you
   stocks line, and a heads up line if needed
   the daily quote, at the very end
 """
@@ -103,6 +104,15 @@ def format_message(plan, events, stock_quotes, today, user_id="", daily_quote=""
     lines.append("**today's goals**")
     for number, goal in enumerate(plan["goals"], start=1):
         lines.append(goal_line(number, goal["text"], number in plan["minimum"], done=False))
+
+    # Things the planner didn't know and didn't want to guess.
+    # (.get: plans saved before this feature have no "questions".)
+    if plan.get("questions"):
+        lines.append("")
+        where = " (answer in #chat)" if config.DISCORD_CHAT_CHANNEL_ID else ""
+        lines.append(f"**questions for you**{where}")
+        for question in plan["questions"]:
+            lines.append(f"- {question}")
 
     # Stocks: price and daily change, plus a note only if Claude found one.
     notes = {note["ticker"]: note["note"] for note in plan["stock_notes"]}

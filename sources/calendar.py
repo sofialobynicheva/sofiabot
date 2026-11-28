@@ -78,18 +78,20 @@ def parse_events(ics_text, start, end, tz):
     return events
 
 
-def get_upcoming_events(urls, timezone, days=14):
+def get_upcoming_events(urls, timezone, days=14, days_back=0):
     """
     Get all events from today through the next `days` days, from every feed,
-    sorted by time. If a feed fails to download or parse, it's skipped with a
-    warning so the other feeds still work.
+    sorted by time. days_back also includes that many past days (the Sunday
+    check-in uses it to see last week's exams). If a feed fails to download
+    or parse, it's skipped with a warning so the other feeds still work.
     """
     tz = ZoneInfo(timezone)
     # Start at midnight today (in your timezone, even if the computer is set
     # to another one) so today's earlier events still count.
     today = datetime.now(tz).date()
-    start = datetime.combine(today, time.min, tzinfo=tz)
-    end = start + timedelta(days=days)
+    midnight = datetime.combine(today, time.min, tzinfo=tz)
+    start = midnight - timedelta(days=days_back)
+    end = midnight + timedelta(days=days)
 
     events = []
     for number, url in enumerate(urls, start=1):

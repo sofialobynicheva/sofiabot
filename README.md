@@ -11,6 +11,7 @@ A personal Discord bot that sends me a short plan every morning. The full design
 | `claude.py` | The one place that calls the Claude API (used by the planner and chat). |
 | `chat.py` | Answers messages in #chat using your plan, goals, class notes, calendar, updates and chat memory, and saves updates you give it. |
 | `quotes.py` | Your quote list (`data/quotes.md`): picks the daily quote and saves new ones. |
+| `context.py` | Reads your reference files in `data/context/` (.md, .txt, .pdf) for the planner and chat. |
 | `updates.py` | Your updates from #chat (`data/updates.md`): saves them with the date and reads the recent ones for the planner and chat. |
 | `config.py` | Loads settings from `.env` so every other file reads them from one place. |
 | `sources/calendar.py` | Downloads the iCal feeds and returns the upcoming events as one sorted list. |
@@ -106,6 +107,15 @@ sudo systemctl restart sofiabot
 1. In Discord, create a `#chat` channel in your server. Right-click it -> **Copy Channel ID**.
 2. In the [Developer Portal](https://discord.com/developers/applications) -> your app -> **Bot** -> **Privileged Gateway Intents**, turn on **Message Content Intent** and click **Save Changes**. Do this *before* step 3: the bot asks for this permission once a chat channel is set, and Discord refuses to connect it if the switch is off.
 3. On the Pi, add `DISCORD_CHAT_CHANNEL_ID=<the ID>` to `~/sofiabot/.env`, then `sudo systemctl restart sofiabot`.
+
+### Adding context files (syllabi, study guides, ...)
+
+Put `.md`, `.txt` or `.pdf` files in `data/context/` on the Pi. From the Mac:
+```bash
+ssh sofialoby@100.110.90.78 "mkdir -p ~/sofiabot/data/context"
+scp ~/Downloads/chem-syllabus.pdf sofialoby@100.110.90.78:~/sofiabot/data/context/
+```
+They're read fresh each time, so no restart is needed. Scanned PDFs (pictures of pages) have no text; the log says so, and you can paste their text into a `.txt` file instead.
 
 ### Editing goals, quotes or .env on the Pi
 

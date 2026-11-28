@@ -1,0 +1,74 @@
+"""
+context.py: reads your reference files in data/context/.
+
+Drop syllabi, study guides, exam topic lists, your transfer doc, etc.
+into data/context/ (gitignored, so they stay private) as .md, .txt or
+.pdf. The planner, chat and the Sunday check-in all get their text.
+
+PDFs are turned into text with pypdf. A scanned PDF (a picture of a page)
+has no text in it, so it shows up as empty; save those as text instead.
+
+Files are re-read only when they change, so a big PDF isn't converted
+again on every chat message.
+"""
+
+import os
+
+from pypdf import PdfReader
+
+import config
+
+READABLE = (".md", ".txt", ".pdf")
+# Above roughly this many characters (~50,000 words), every plan and chat
+# message gets noticeably more expensive, so the log warns about it.
+WARN_CHARS = 300_000
+
+# Remembered text for each file: path -> (time it was last changed, text)
+_cache = {}
+
+
+def _read_file(path):
+    """Return one file's text, re-using the remembered copy if it hasn't changed."""
+    changed = os.path.getmtime(path)
+    if path in _cache and _cache[path][0] == changed:
+        return _cache[path][1]
+    if path.lower().endswith(".pdf"):
+        pages = PdfReader(path).pages
+        text = "\n".join(page.extract_text() or "" for page in pages)
+    else:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    _cache[path] = (changed, text)
+    return text
+
+
+def read_context():
+    """
+    All context files as one block of text, each under its file name.
+    Returns "" if the folder is missing or empty. Never raises: a file
+    that can't be read is skipped with a warning.
+    """
+    folder = config.CONTEXT_DIR
+    if not os.path.isdir(folder):
+        return ""
+    parts = []
+    # Sorted, so the text comes out the same every time (needed for caching).
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path) or not name.lower().endswith(READABLE):
+            continue
+        try:
+            text = _read_file(path).strip()
+        except Exception as error:
+            print(f"Warning: couldn't read context file {name}: {error}")
+            continue
+        if not text:
+            print(f"Warning: no text in context file {name} (a scanned PDF?)")
+            continue
+        parts.append(f"=== {name} ===\n{text}")
+
+    combined = "\n\n".join(parts)
+    if len(combined) > WARN_CHARS:
+        print(f"Warning: context files are large ({len(combined):,} characters); "
+              "each plan and chat message costs more")
+    return combined

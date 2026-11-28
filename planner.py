@@ -15,6 +15,7 @@ A plan is a dict:
     "minimum": [1, 3],          # which goals (by number) make today count, 2-3
     "heads_up": "chem final mon",                    # "" if nothing to flag
     "stock_notes": [{"ticker": "NVDA", "note": "..."}],  # only if notable
+    "questions": ["what chapters are on chem exam 3?"],  # 0-2 things it needs to know
     "original_line": "...",  # Claude's own short line, sometimes used as the quote
     "source": "claude" or "fallback",
   }
@@ -27,6 +28,7 @@ import json
 from datetime import timedelta
 
 import claude
+import context
 
 MAX_GOALS = 6
 
@@ -47,7 +49,11 @@ priorities: exactly 3, the things that matter most right now, most important fir
 
 goals: small concrete tasks for TODAY, at most 6. Say what to actually do, not a vague area: "chem practice exam 2, first half" instead of "chem exam prep"; "pols ch 9 reading + outline" instead of "study pols"; "math webassign 13, problems 1-8" instead of "math homework". They should mostly serve the priorities. Vary how you phrase tasks; don't fall into a template. No filler or redundant steps like "review your notes", "check your answers" or "review what you missed". Don't list her classes; she already sees those. If a goal comes from one of her added tasks, set its task_id to that task's number; otherwise task_id is 0.
 
-Size tasks from real resources. Her class notes list what each class actually has (practice exams, problem sets, study guides, chapters, webassigns). Build tasks from those, using their real names and counts. Never invent numbers: if the notes don't say how many problems there are, say "practice exam 2" or "the ch 11 problem set", not "10 problems".
+Size tasks from real resources. Her class notes and her reference files (syllabi, study guides, exam topic lists) say what each class actually has: practice exams, problem sets, study guides, chapters, webassigns. Build tasks from those, using their real names and counts. Never invent numbers: if nothing says how many problems there are, say "practice exam 2" or "the ch 11 problem set", not "10 problems".
+
+Don't guess. Only use resources and facts that appear in her class notes, reference files, updates or calendar. Never invent a practice exam, problem set, chapter, topic or number. Don't assume progress she hasn't reported either: no "the problems you got stuck on" for something she hasn't started. Every goal has to be specific enough that she knows exactly what to open and do: "redo quiz 6 problems" only works if you know what quiz 6 covered or where its problems are. If you don't know what a task actually involves (which problems, what's on an exam), make the goal about what you do know, and ask her in questions.
+
+questions: 0 to 2 short questions about things you needed for this plan and couldn't find, like "what chapters are on chem exam 3?" or "is there a practice exam for engr exam 2?". Only ask what isn't already answered in her notes, reference files or updates. She answers in #chat, and her answers show up in her updates. Use [] when you have what you need.
 
 Unfinished from her last plan: goals she didn't check off. Carry one into today's goals if it still matters (maybe reworded or made smaller); drop it if it's no longer relevant. Don't guilt-trip her about it.
 
@@ -109,9 +115,10 @@ PLAN_SCHEMA = {
                 "additionalProperties": False,
             },
         },
+        "questions": {"type": "array", "items": {"type": "string"}},
         "original_line": {"type": "string"},
     },
-    "required": ["day_note", "priorities", "goals", "minimum", "heads_up", "stock_notes", "original_line"],
+    "required": ["day_note", "priorities", "goals", "minimum", "heads_up", "stock_notes", "questions", "original_line"],
     "additionalProperties": False,
 }
 
@@ -189,7 +196,12 @@ def _build_prompt(today, events, goals_text, stocks, rollover, tasks, recent_upd
 def _ask_claude(today, events, goals_text, stocks, rollover, tasks, recent_updates):
     prompt = _build_prompt(today, events, goals_text, stocks, rollover, tasks, recent_updates)
     # json_schema makes Claude reply with JSON that matches PLAN_SCHEMA.
-    text = claude.ask(SYSTEM_PROMPT, [{"role": "user", "content": prompt}], json_schema=PLAN_SCHEMA)
+    text = claude.ask(
+        SYSTEM_PROMPT,
+        [{"role": "user", "content": prompt}],
+        json_schema=PLAN_SCHEMA,
+        reference=context.read_context(),  # syllabi, study guides, etc.
+    )
     plan = json.loads(text)
     validate_plan(plan, valid_task_ids={task["id"] for task in tasks})
     return plan
@@ -218,6 +230,8 @@ def validate_plan(plan, valid_task_ids):
     if not 1 <= len(minimum) <= 3:
         raise ValueError(f"'minimum' should name 2-3 goals, got {plan['minimum']}")
     plan["minimum"] = minimum
+    # At most 2 questions, so the message stays short.
+    plan["questions"] = [q.strip() for q in plan["questions"] if q.strip()][:2]
 
 
 def _main_goal(goals_text):
@@ -278,5 +292,6 @@ def fallback_plan(today, events, goals_text, rollover, tasks):
         "minimum": list(range(1, min(len(goals), 2) + 1)),  # the first 1-2 goals
         "heads_up": "",
         "stock_notes": [],
+        "questions": [],
         "original_line": "",  # no AI, so no original line
     }

@@ -220,13 +220,13 @@ async def on_message(msg: discord.Message):
 
 # --- The 7:00 AM job ---
 
-def plan_time():
-    """Turn PLAN_TIME ("07:00") into a time of day in your timezone."""
-    hour, minute = config.PLAN_TIME.split(":")
+def time_of_day(text):
+    """Turn "07:00" into a time of day in your timezone."""
+    hour, minute = text.split(":")
     return time(int(hour), int(minute), tzinfo=ZoneInfo(config.TIMEZONE))
 
 
-@tasks.loop(time=plan_time())
+@tasks.loop(time=time_of_day(config.PLAN_TIME))
 async def morning_plan():
     """
     discord.py runs this every day at PLAN_TIME, inside the bot itself,
@@ -251,6 +251,35 @@ async def morning_plan():
             pass  # e.g. Discord is unreachable; the error is already printed
 
 
+# --- The Sunday check-in ---
+
+@tasks.loop(time=time_of_day(config.CHECKIN_TIME))
+async def sunday_checkin():
+    """
+    Runs every day at CHECKIN_TIME but only does something on Sundays:
+    posts a short check-in in #chat asking for new grades, upcoming exams
+    and anything that changed. Your answers become updates for the planner.
+    """
+    if datetime.now(ZoneInfo(config.TIMEZONE)).weekday() != 6:  # 6 = Sunday
+        return
+    if config.DISCORD_CHAT_CHANNEL_ID is None:
+        print("Skipping the Sunday check-in: chat is off")
+        return
+    channel = client.get_channel(config.DISCORD_CHAT_CHANNEL_ID)
+    if channel is None:
+        print("Can't find DISCORD_CHAT_CHANNEL_ID, so no check-in this week.")
+        return
+    print("Posting the Sunday check-in")
+    # Same as the morning job: an uncaught error would stop this loop for good.
+    try:
+        text = await asyncio.to_thread(chat.weekly_checkin)
+        mention = f"<@{config.DISCORD_USER_ID}> " if config.DISCORD_USER_ID else ""
+        for chunk in split_for_discord(mention + text):
+            await channel.send(chunk)
+    except Exception as error:
+        print(f"Sunday check-in failed: {error!r}")
+
+
 # --- Startup ---
 
 @client.event
@@ -263,6 +292,9 @@ async def on_ready():
     if not morning_plan.is_running():
         morning_plan.start()
         print(f"Morning plan scheduled daily at {config.PLAN_TIME} ({config.TIMEZONE})")
+    if not sunday_checkin.is_running():
+        sunday_checkin.start()
+        print(f"Sunday check-in scheduled at {config.CHECKIN_TIME}")
     if config.DISCORD_CHAT_CHANNEL_ID:
         print(f"Chat is on in channel {config.DISCORD_CHAT_CHANNEL_ID}")
     else:

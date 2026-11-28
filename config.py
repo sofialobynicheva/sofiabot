@@ -30,6 +30,8 @@ DISCORD_USER_ID = os.getenv("DISCORD_USER_ID", "").strip()
 # --- Schedule ---
 TIMEZONE = os.getenv("TIMEZONE", "America/Chicago")
 PLAN_TIME = os.getenv("PLAN_TIME", "07:00")
+# When the Sunday check-in is posted in #chat.
+CHECKIN_TIME = os.getenv("CHECKIN_TIME", "").strip() or "18:00"
 
 # --- Calendar ---
 # A comma-separated list in .env becomes a Python list of URLs.
@@ -54,6 +56,9 @@ STOCKS = [
 
 # --- Private goals file (gitignored, you write it yourself) ---
 GOALS_FILE = "data/goals.md"
+
+# --- Your reference files: syllabi, study guides, etc. (gitignored) ---
+CONTEXT_DIR = "data/context"
 
 # --- Your quote list (gitignored) ---
 QUOTES_FILE = "data/quotes.md"
