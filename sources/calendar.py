@@ -8,10 +8,11 @@ events. Google Calendar and Canvas both provide one. This file:
   3. merges every feed into one sorted list (get_upcoming_events)
 
 Each event is a plain dict:
-  {"title": "Chem final", "start": <datetime in your timezone>, "all_day": True}
+  {"title": "Chem final", "start": <datetime in your timezone>,
+   "all_day": True, "recurring": False}
 """
 
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import icalendar
@@ -49,6 +50,14 @@ def _to_local_datetime(value, tz):
 def parse_events(ics_text, start, end, tz):
     """Return the events in one .ics file that start between start and end."""
     cal = icalendar.Calendar.from_ical(ics_text)
+    # Remember which events repeat (have an RRULE). Repeating events are
+    # usually classes; one-off events are usually deadlines and exams.
+    # The expanded copies below lose their RRULE, but keep their UID (ID).
+    repeating_ids = {
+        str(component.get("UID"))
+        for component in cal.walk("VEVENT")
+        if "RRULE" in component
+    }
     events = []
     # recurring_ical_events expands repeating events ("every Tuesday") into
     # one entry per date in the range. One-off events come through as-is.
@@ -64,6 +73,7 @@ def parse_events(ics_text, start, end, tz):
                 "title": str(component.get("SUMMARY", "(no title)")),
                 "start": when,
                 "all_day": all_day,
+                "recurring": str(component.get("UID")) in repeating_ids,
             })
     return events
 
@@ -75,8 +85,10 @@ def get_upcoming_events(urls, timezone, days=14):
     warning so the other feeds still work.
     """
     tz = ZoneInfo(timezone)
-    # Start at midnight today so today's earlier events still count.
-    start = datetime.combine(date.today(), time.min, tzinfo=tz)
+    # Start at midnight today (in your timezone, even if the computer is set
+    # to another one) so today's earlier events still count.
+    today = datetime.now(tz).date()
+    start = datetime.combine(today, time.min, tzinfo=tz)
     end = start + timedelta(days=days)
 
     events = []

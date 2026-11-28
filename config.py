@@ -40,4 +40,17 @@ CALENDAR_ICAL_URLS = [
     if url.strip()
 ]
 
-# The Claude and stock settings get loaded here in later milestones.
+# --- Claude planner ---
+# Optional: without a key, the bot uses the simple no-AI plan instead.
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "").strip() or "claude-sonnet-5-5"
+
+# --- Stocks ---
+STOCKS = [
+    ticker.strip().upper()
+    for ticker in os.getenv("STOCKS", "NVDA").split(",")
+    if ticker.strip()
+]
+
+# --- Private goals file (gitignored, you write it yourself) ---
+GOALS_FILE = "data/goals.md"

@@ -6,10 +6,14 @@ A personal Discord bot that sends me a short plan every morning. The full design
 
 | File | What it does |
 |---|---|
-| `bot.py` | The Discord bot: logs in and handles slash commands (right now just `/ping`). |
+| `bot.py` | The Discord bot: logs in and handles slash commands (`/ping`, `/plan`). |
 | `config.py` | Loads settings from `.env` so every other file reads them from one place. |
 | `sources/calendar.py` | Downloads the iCal feeds and returns the upcoming events as one sorted list. |
-| `preview.py` | Prints the upcoming events in the terminal, without Discord. Run `python preview.py`. |
+| `sources/stocks.py` | Gets price, daily % change and headlines for each ticker in `STOCKS`. |
+| `planner.py` | Asks Claude for today's 3 goals as JSON and checks the rules. Falls back to a simple no-AI plan if anything fails. |
+| `message.py` | Collects the data, calls the planner, and formats the morning message. |
+| `preview.py` | Prints today's message in the terminal, without Discord. Run `python preview.py`. |
+| `goals.example.md` | Template for your private `data/goals.md`. |
 | `requirements.txt` | Python libraries to install. |
 | `.env.example` | Template for `.env`, which holds the secrets. Copy it and fill it in. |
 | `.gitignore` | Keeps `.env`, `data/`, `.venv/` and caches out of git. |

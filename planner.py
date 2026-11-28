@@ -1,0 +1,235 @@
+"""
+planner.py: decides what matters today.
+
+make_plan() asks Claude first. If that fails for any reason (no API key,
+network error, a reply that breaks the rules), it builds a simple
+deadline-sorted plan without AI, so a plan always comes back.
+
+A plan is a dict:
+  {
+    "day_note": "redefined day, monday schedule",   # "" on a normal day
+    "priorities": [{"title": "engr exam", "why": "it's tomorrow, 25% of grade"}, ...],  # 3
+    "goals": ["10 engr practice problems", ...],     # today's tasks, up to 6
+    "minimum": [1, 3],          # which goals (by number) make today count, 2-3
+    "heads_up": "chem final mon",                    # "" if nothing to flag
+    "stock_notes": [{"ticker": "NVDA", "note": "..."}],  # only if notable
+    "source": "claude" or "fallback",
+  }
+
+The "today" section (classes and things due today) isn't part of the plan:
+message.py builds it straight from the calendar, so the times are exact.
+"""
+
+import json
+from datetime import timedelta
+
+import anthropic
+
+import config
+
+MAX_GOALS = 6
+
+# The rules for the morning message, written for Claude.
+SYSTEM_PROMPT = """You write Sofia's morning plan. The point is to reduce her anxiety: she should glance at it and know exactly what to do today.
+
+Voice: write like Sofia's own to-do lists. Casual, lowercase is fine, short. No emojis. Nothing corporate or cringe: no "tackle", "crush it", "power through", "focus on", "make progress on", no pep talk.
+
+You fill in these parts:
+
+day_note: a few words if today is a special day, like a redefined day ("redefined day, monday schedule"), a holiday, or no classes. Use "" on a normal day.
+
+priorities: exactly 3, the things that matter most right now, most important first. Actually analyze:
+- Weigh how soon each exam or deadline is and how much it affects her grade. Use the "Class notes" section of her goals file (grading policies, scores so far) to judge this: a class where her grade is at risk, or an exam worth a big share of the grade, matters more.
+- On heavy exam days, all 3 priorities should be exams, and side projects drop out completely.
+- Her long-term goals (like transfer) only get a priority slot when they're actually urgent, e.g. an application deadline is close.
+- "why" is about 5 words, never more: "exam wed, 25% of grade", "grade at risk, 68%", "due tonight". Pick the one reason that matters most; don't list extra details like study sessions or browser requirements.
+
+goals: small concrete tasks for TODAY, at most 6. Say what to actually do: "10 engr practice problems", not "engr exam prep"; "redo quiz 4 problems", not "study chem". They should mostly serve the priorities. No filler or redundant steps like "review your notes", "check your answers" or "review what you missed". Don't list her classes; she already sees those.
+
+minimum: the numbers (1 = first goal) of the 2 or 3 goals that would make today count if she only did those.
+
+heads_up: exactly one item, only if a big exam or major deadline is within the next 7 days and isn't already in the priorities or goals. Pick the single most important one, like "q-drop deadline tue 5pm". Otherwise "".
+
+stock_notes: for each stock, one short line only if the headlines show something genuinely notable happened (earnings, a big product launch, a major lawsuit). Otherwise leave it out. Only report what happened; never give buy or sell advice."""
+
+# The exact JSON shape Claude must reply with. The API enforces this shape.
+PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "day_note": {"type": "string"},
+        "priorities": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "why": {"type": "string"},
+                },
+                "required": ["title", "why"],
+                "additionalProperties": False,
+            },
+        },
+        "goals": {"type": "array", "items": {"type": "string"}},
+        "minimum": {"type": "array", "items": {"type": "integer"}},
+        "heads_up": {"type": "string"},
+        "stock_notes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "ticker": {"type": "string"},
+                    "note": {"type": "string"},
+                },
+                "required": ["ticker", "note"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["day_note", "priorities", "goals", "minimum", "heads_up", "stock_notes"],
+    "additionalProperties": False,
+}
+
+# Models that accept the API's built-in "refusal fallback": if the model
+# declines a request, the API retries it on another model automatically.
+# Other models don't accept the setting, so it's only sent for these.
+MODELS_WITH_FALLBACK = {
+    "claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5",
+    "claude-fable-5-1", "claude-fable-5-2",
+}
+
+
+def make_plan(today, events, goals_text, stocks):
+    """Return today's plan. Never raises: falls back to a no-AI plan."""
+    try:
+        plan = _ask_claude(today, events, goals_text, stocks)
+        plan["source"] = "claude"
+    except Exception as error:
+        print(f"Warning: Claude planner failed, using the simple plan: {error}")
+        plan = fallback_plan(today, events, goals_text)
+        plan["source"] = "fallback"
+    return plan
+
+
+def _build_prompt(today, events, goals_text, stocks):
+    """Put everything Claude needs into one plain-text message."""
+    lines = [f"Today is {today.strftime('%A, %B %d, %Y')}.", ""]
+
+    lines.append("Calendar, next 14 days ([repeats] usually means a class):")
+    for event in events:
+        clock = "all day" if event["all_day"] else event["start"].strftime("%I:%M %p")
+        repeats = " [repeats]" if event["recurring"] else ""
+        lines.append(f"- {event['start'].strftime('%a %b %d')} {clock}: {event['title']}{repeats}")
+    if not events:
+        lines.append("- (nothing)")
+    lines.append("")
+
+    lines.append("Goals file:")
+    lines.append(goals_text or "(no goals file yet)")
+    lines.append("")
+
+    lines.append("Stock headlines:")
+    for quote in stocks:
+        headlines = "; ".join(quote["headlines"]) or "(none)"
+        lines.append(f"- {quote['ticker']}: {headlines}")
+    if not stocks:
+        lines.append("- (none)")
+
+    return "\n".join(lines)
+
+
+def _ask_claude(today, events, goals_text, stocks):
+    if not config.ANTHROPIC_API_KEY:
+        raise RuntimeError("no ANTHROPIC_API_KEY in .env")
+
+    client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
+
+    # Settings for the API call. output_config makes Claude reply with
+    # JSON that matches PLAN_SCHEMA.
+    request = {
+        "model": config.CLAUDE_MODEL,
+        "max_tokens": 16000,
+        "system": SYSTEM_PROMPT,
+        "messages": [
+            {"role": "user", "content": _build_prompt(today, events, goals_text, stocks)}
+        ],
+        "output_config": {"format": {"type": "json_schema", "schema": PLAN_SCHEMA}},
+    }
+    if config.CLAUDE_MODEL in MODELS_WITH_FALLBACK:
+        request["betas"] = ["server-side-fallback-2026-07-01"]
+        request["fallbacks"] = "default"
+    response = client.beta.messages.create(**request)
+
+    if response.stop_reason != "end_turn":
+        # e.g. "max_tokens" (cut off) or "refusal" (declined)
+        raise RuntimeError(f"Claude stopped early: {response.stop_reason}")
+
+    text = next(block.text for block in response.content if block.type == "text")
+    plan = json.loads(text)
+    validate_plan(plan)
+    return plan
+
+
+def validate_plan(plan):
+    """Check the rules the JSON schema can't enforce. Raises ValueError if broken."""
+    if len(plan["priorities"]) != 3:
+        raise ValueError(f"expected 3 priorities, got {len(plan['priorities'])}")
+    goals = [goal.strip() for goal in plan["goals"] if goal.strip()]
+    if not goals:
+        raise ValueError("no goals for today")
+    if len(goals) > MAX_GOALS:
+        # A few too many isn't worth failing over; keep the first 6.
+        goals = goals[:MAX_GOALS]
+    plan["goals"] = goals
+    # "minimum" holds goal numbers (1 = first goal). Keep only valid ones.
+    minimum = [n for n in plan["minimum"] if 1 <= n <= len(goals)]
+    if not 1 <= len(minimum) <= 3:
+        raise ValueError(f"'minimum' should name 2-3 goals, got {plan['minimum']}")
+    plan["minimum"] = minimum
+
+
+def _main_goal(goals_text):
+    """Find the line starting with "Main goal:" in the goals file, if any."""
+    for line in (goals_text or "").splitlines():
+        if line.lower().startswith("main goal:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
+def fallback_plan(today, events, goals_text):
+    """
+    A simple plan without AI. It can't read grades or judge importance, so:
+    priorities = the 3 soonest one-off calendar items (repeating events
+    are skipped, since those are usually classes), topped up with the main
+    goal if there are fewer than 3. Goals = one task per priority.
+    """
+    deadlines = [event for event in events if not event["recurring"]]
+
+    priorities = []
+    goals = []
+    for event in deadlines[:3]:
+        if event["start"].date() == today:
+            why = "due today"
+            goals.append(f"finish {event['title']}")
+        else:
+            why = event["start"].strftime("%a").lower()
+            goals.append(f"work on {event['title']}")
+        priorities.append({"title": event["title"], "why": why})
+
+    main_goal = _main_goal(goals_text)
+    if main_goal and len(priorities) < 3:
+        priorities.append({"title": main_goal, "why": "main goal"})
+        goals.append(f"one small step on {main_goal}")
+
+    # Nothing on the calendar and no main goal: still send something.
+    if not goals:
+        goals = ["pick one thing to get done today"]
+        priorities = [{"title": "nothing urgent on the calendar", "why": ""}]
+
+    return {
+        "day_note": "",
+        "priorities": priorities,
+        "goals": goals,
+        "minimum": list(range(1, min(len(goals), 2) + 1)),  # the first 1-2 goals
+        "heads_up": "",
+        "stock_notes": [],
+    }
