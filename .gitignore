@@ -1,0 +1,9 @@
+# Secrets (tokens, API keys). Never commit this.
+.env
+
+# Private data: goals file and SQLite database.
+data/
+
+# Python virtual environment and cache files.
+.venv/
+__pycache__/

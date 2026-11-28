@@ -1,0 +1,4 @@
+# Libraries the bot needs. Install with: pip install -r requirements.txt
+# More get added here as later milestones need them.
+discord.py
+python-dotenv
