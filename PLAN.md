@@ -51,12 +51,14 @@ heads up: math final mon
   - `/plan`: generate and post today's plan now
   - `/add <task> [due date]`: add a one-off task
   - `/ping`: health check
+  - `/quote <text> [author]`: save a quote to my list (milestone 6)
 
 ## Data
 - **Calendar:** Google Calendar is the master calendar. It's read through its secret iCal address, so no Google login or OAuth is needed. Support a list of iCal URLs in `.env` so a Canvas calendar feed can be added directly too. (Getting the calendar accurate is a separate job I'm doing by hand.)
 - **Private goals file:** `data/goals.md`, which is gitignored. Plain text I write myself: long-term goals, the main long-term goal, steps/deadlines for each, and a "Class notes" section (grading policies, scores so far per class).
 - **Grades:** Canvas access tokens are disabled at my school, so there's no grade fetching. The class notes in `data/goals.md` are the grade source.
-- **Database:** SQLite at `data/sofiabot.db`, also gitignored. Stores daily plans, items, done state, and history.
+- **Quotes file (milestone 6):** `data/quotes.md`, gitignored. My own list of quotes, one per line, with an optional author. I can edit it by hand, or add to it with `/quote` or "add quote: ..." in #chat.
+- **Database:** SQLite at `data/sofiabot.db`, also gitignored. Stores daily plans, items, done state, and history, plus chat messages and the chat summary (milestone 6).
 - **Stocks:** a free data source (e.g. `yfinance`). If it fails, skip the section and don't crash.
 
 ## Planner
@@ -92,7 +94,12 @@ data/               # gitignored: goals.md, sofiabot.db
 3. **Planner + message:** Claude planner, fallback, stocks, and message formatting. `/plan` posts the plan, and `preview.py` prints it.
 4. **Buttons + memory:** check-off buttons on today's goals, SQLite state, rollover, and `/add`.
 5. **Deploy:** the 7:00 daily job, the systemd service, and setup on the Pi (clone, venv, `.env`), with step-by-step instructions for me.
-6. **Later, maybe:** a small web dashboard on the Pi for editing goals and tasks.
+6. **Daily quote + chat:**
+   - **Daily quote** at the very end of the morning message. Mix two sources: about 2 days in 3, a quote from my list in `data/quotes.md`; about 1 day in 3, a short original line written by Claude. Claude's lines are never made-up quotes attributed to a real person. If the list is missing or empty, always use a Claude line. If Claude is unavailable, use the list, or skip the quote if the list is empty too.
+   - **`/quote <text> [author]`** saves a quote from Discord by appending it to `data/quotes.md`. The bot confirms it was saved.
+   - **#chat channel** where I can talk to the bot. It answers using today's plan, `data/goals.md` (including the class notes) and the calendar, in the same casual voice as the morning message. It only replies in that channel. Saying "add quote: ..." there saves that quote to `data/quotes.md`, same as `/quote`; text after " - " is the author ("add quote: stay hungry - steve jobs"). This needs a new `.env` key, `DISCORD_CHAT_CHANNEL_ID`, and the Message Content intent turned on in the Discord Developer Portal so the bot can read my messages.
+   - **Chat memory:** chat remembers previous conversations. Messages are saved in the SQLite database in `data/` (gitignored). Each reply sends Claude only the recent messages plus a short running summary of older ones, so it stays cheap. The summary is updated as messages age out of the recent window.
+7. **Later, maybe:** a small web dashboard on the Pi for editing goals and tasks.
 
 ## Rules for building this
 - I want to understand my own project. Explain what each file does and why, and keep the code simple and well commented.
