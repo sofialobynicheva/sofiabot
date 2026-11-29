@@ -3,7 +3,8 @@ bot.py: the Discord bot itself.
 
 Run it with:  python bot.py
 
-It answers /ping, /plan, /add, /quote, /remember and /notes, handles the check-off buttons
+It answers /ping, /plan, /add, /quote, /remember, /notes, /remind and
+/reminders, sends your reminders on time, handles the check-off buttons
 under each plan, posts the morning plan every day at PLAN_TIME (7:00),
 and talks with you in the #chat channel.
 """
@@ -23,6 +24,7 @@ import context
 import db
 import message
 import quotes
+import reminders
 
 # "Intents" tell Discord which events the bot wants to receive.
 # The defaults are enough for slash commands and buttons.
@@ -211,6 +213,104 @@ async def notes(interaction: discord.Interaction):
         )
 
 
+# --- Reminders ---
+
+@tree.command(name="remind", description="Set a reminder")
+@app_commands.describe(
+    when="when, e.g. 9pm, in 30 min, tomorrow at 2",
+    what="what to remind you about",
+)
+async def remind(interaction: discord.Interaction, when: str, what: str):
+    # Reading the time takes a Claude call, so buy time first.
+    await interaction.response.defer(thinking=True)
+    try:
+        confirmation = await asyncio.to_thread(reminders.create_from_text, when, what)
+    except ValueError as problem:
+        confirmation = f"couldn't set that reminder: {problem}"
+    except Exception as error:
+        print(f"/remind failed: {error!r}")
+        confirmation = f"sorry, couldn't set that reminder: {error}"
+    await interaction.followup.send(confirmation, allowed_mentions=NO_PINGS)
+
+
+def reminders_text():
+    """The list /reminders shows."""
+    upcoming = db.get_upcoming_reminders()
+    if not upcoming:
+        return "no upcoming reminders", []
+    lines = ["**upcoming reminders**"]
+    for number, reminder in enumerate(upcoming, start=1):
+        due = datetime.fromisoformat(reminder["due_at"])
+        lines.append(f"{number}. {reminders.format_when(due)}: {reminder['text']}")
+    return "\n".join(lines), upcoming
+
+
+class CancelReminderMenu(discord.ui.View):
+    """A dropdown under the /reminders list: pick one to cancel it."""
+
+    def __init__(self, upcoming):
+        super().__init__(timeout=600)  # the menu stops working after 10 minutes
+        select = discord.ui.Select(placeholder="cancel a reminder...")
+        # Discord allows up to 25 choices in one dropdown.
+        for number, reminder in enumerate(upcoming[:25], start=1):
+            due = datetime.fromisoformat(reminder["due_at"])
+            label = f"{number}. {reminders.format_when(due)}: {reminder['text']}"
+            select.add_option(label=label[:100], value=str(reminder["id"]))
+        select.callback = self.cancel_chosen
+        self.select = select
+        self.add_item(select)
+
+    async def cancel_chosen(self, interaction: discord.Interaction):
+        cancelled = db.cancel_reminder(int(self.select.values[0]))
+        text, upcoming = reminders_text()
+        if cancelled:
+            text = f"cancelled: {cancelled['text']}\n\n{text}"
+        view = CancelReminderMenu(upcoming) if upcoming else None
+        await interaction.response.edit_message(content=text, view=view, allowed_mentions=NO_PINGS)
+
+
+@tree.command(name="reminders", description="Show your upcoming reminders and cancel one")
+async def show_reminders(interaction: discord.Interaction):
+    text, upcoming = reminders_text()
+    if upcoming:
+        await interaction.response.send_message(
+            text, view=CancelReminderMenu(upcoming), allowed_mentions=NO_PINGS
+        )
+    else:
+        await interaction.response.send_message(text)
+
+
+@tasks.loop(seconds=30)
+async def check_reminders():
+    """
+    Every 30 seconds: send any reminder whose time has come. Right after
+    a restart this also sends the ones missed while the bot was off,
+    marked late. Reminders go to #chat (or the main channel if chat is off).
+    """
+    try:
+        due = db.get_due_reminders(reminders.now_local())
+        if not due:
+            return
+        channel = client.get_channel(config.DISCORD_CHAT_CHANNEL_ID or config.DISCORD_CHANNEL_ID)
+        if channel is None:
+            print("Can't find the channel for reminders")
+            return
+        # Ping only you, never @everyone, even if the reminder text says it.
+        if config.DISCORD_USER_ID:
+            mention = f"<@{config.DISCORD_USER_ID}> "
+            pings = discord.AllowedMentions(everyone=False, roles=False,
+                                            users=[discord.Object(int(config.DISCORD_USER_ID))])
+        else:
+            mention, pings = "", NO_PINGS
+        for reminder in due:
+            await channel.send(mention + reminders.due_message(reminder), allowed_mentions=pings)
+            # Marked sent only after it went out, so a failed send is retried.
+            db.mark_reminder_sent(reminder["id"])
+    except Exception as error:
+        # An uncaught error would stop this loop for good.
+        print(f"Reminder check failed: {error!r}")
+
+
 # --- #chat ---
 
 def split_for_discord(text, limit=2000):
@@ -264,15 +364,20 @@ async def on_message(msg: discord.Message):
     async with msg.channel.typing():
         try:
             # chat.reply() is slow, ordinary code, so it runs in a separate thread.
-            answer, saved = await asyncio.to_thread(chat.reply, text)
-            if saved:
+            result = await asyncio.to_thread(chat.reply, text)
+            parts = [result["answer"]]
+            if result["reminder"]:
+                # Built from the saved time, so a misread time is easy to spot.
+                parts.append(result["reminder"])
+            if result["update"]:
                 # Show exactly what went into data/updates.md.
-                answer += f"\n-# saved update: {saved.lstrip('- ')}"
+                parts.append(f"-# saved update: {result['update'].lstrip('- ')}")
+            answer = "\n".join(part for part in parts if part) or "ok"
         except Exception as error:
             print(f"Chat failed: {error!r}")
             answer = f"sorry, couldn't answer that: {error}"
     for chunk in split_for_discord(answer):
-        await msg.channel.send(chunk)
+        await msg.channel.send(chunk, allowed_mentions=NO_PINGS)
 
 
 # --- The 7:00 AM job ---
@@ -349,6 +454,9 @@ async def on_ready():
     if not morning_plan.is_running():
         morning_plan.start()
         print(f"Morning plan scheduled daily at {config.PLAN_TIME} ({config.TIMEZONE})")
+    if not check_reminders.is_running():
+        check_reminders.start()
+        print("Checking reminders every 30 seconds")
     if not sunday_checkin.is_running():
         sunday_checkin.start()
         print(f"Sunday check-in scheduled at {config.CHECKIN_TIME}")

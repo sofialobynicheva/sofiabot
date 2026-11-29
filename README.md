@@ -6,12 +6,13 @@ A personal Discord bot that sends me a short plan every morning. The full design
 
 | File | What it does |
 |---|---|
-| `bot.py` | The Discord bot: slash commands (`/ping`, `/plan`, `/add`, `/quote`), check-off buttons, the 7:00 job and #chat. |
-| `db.py` | SQLite memory in `data/sofiabot.db`: plan history, goal check-offs, `/add` tasks, rollover, chat history and summary. |
+| `bot.py` | The Discord bot: slash commands (`/ping`, `/plan`, `/add`, `/quote`, `/remember`, `/notes`, `/remind`, `/reminders`), check-off buttons, the 7:00 job, the Sunday check-in, the 30-second reminder check and #chat. |
+| `db.py` | SQLite memory in `data/sofiabot.db`: plan history, goal check-offs, `/add` tasks, rollover, chat history and summary, reminders. |
 | `claude.py` | The one place that calls the Claude API (used by the planner and chat). |
 | `chat.py` | Answers messages in #chat using your plan, goals, class notes, calendar, updates and chat memory, and saves updates you give it. |
 | `quotes.py` | Your quote list (`data/quotes.md`): picks the daily quote and saves new ones. |
 | `context.py` | Reads your reference files in `data/context/` (.md, .txt, .pdf) for the planner and chat, and saves notes from "remember:" / `/remember` to `data/context/notes.md`. |
+| `reminders.py` | Reminders: turns Claude's reading of "9pm" / "in 30 min" into an exact time, saves it, and words the confirmation and the ping. |
 | `updates.py` | Your updates from #chat (`data/updates.md`): saves them with the date and reads the recent ones for the planner and chat. |
 | `config.py` | Loads settings from `.env` so every other file reads them from one place. |
 | `sources/calendar.py` | Downloads the iCal feeds and returns the upcoming events as one sorted list. |

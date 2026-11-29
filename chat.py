@@ -10,7 +10,8 @@ reply() is called by bot.py for each message you send there. It:
      reference files in data/context/, data/goals.md (with your class
      notes) and the calendar
   4. if your message was an update ("chem exam 2 was an 85"), saves it
-     to data/updates.md so the planner sees it tomorrow
+     to data/updates.md so the planner sees it tomorrow; if you asked for a
+     reminder ("remind me at 9pm to do packback"), sets it (reminders.py)
   5. saves and returns the answer
 
 weekly_checkin() writes the Sunday evening check-in that bot.py posts.
@@ -30,6 +31,7 @@ import context
 import db
 import message
 import planner
+import reminders
 import updates
 from sources import calendar
 
@@ -50,7 +52,10 @@ If this morning's plan had questions for her and she's answering them, save the 
 
 Updates: if her message reports something the planner should know, put it in "update" as one short line in her words, with the class or item named. Examples: "chem exam 2: 85", "finished pols ch 11", "sick today, wants an easy day", "engr lab moved to fri". That covers scores and grades, finished work, how she's feeling or her energy, and changes to her schedule or deadlines. Questions, venting with nothing to record, and small talk are not updates: use "". When you save an update, the bot adds its own line showing exactly what was saved, so never say you saved or noted it in "reply" (no "got it, saved", "noted", "logged that"). Just respond naturally (for a score, a quick take on what it means for the class is nice).
 
-Otherwise you can't change anything yourself. If she wants to add a task, tell her to use /add. To save a quote she can say "add quote: ..." or use /quote. To save something permanently (word for word, never forgotten), she can start a message with "remember:" or use /remember, and see everything saved with /notes."""
+Reminders: if she asks to be reminded of something ("remind me at 9pm to do packback", "remind me in 30 min to switch laundry"), fill in "reminder". Otherwise leave reminder.what as "" (and in_minutes 0, at ""). """ + reminders.TIME_RULES + """
+The bot shows her its own confirmation with the exact time it saved, so don't repeat the time in "reply"; "reply" can be "" or a few words.
+
+Otherwise you can't change anything yourself. If she wants to add a task, tell her to use /add. To save a quote she can say "add quote: ..." or use /quote. To save something permanently (word for word, never forgotten), she can start a message with "remember:" or use /remember, and see everything saved with /notes. /reminders shows her upcoming reminders and lets her cancel one."""
 
 # Chat replies come back as JSON in this shape.
 REPLY_SCHEMA = {
@@ -58,8 +63,9 @@ REPLY_SCHEMA = {
     "properties": {
         "reply": {"type": "string"},
         "update": {"type": "string"},  # "" if the message wasn't an update
+        "reminder": reminders.REMINDER_FIELDS,  # what = "" if no reminder
     },
-    "required": ["reply", "update"],
+    "required": ["reply", "update", "reminder"],
     "additionalProperties": False,
 }
 
@@ -123,7 +129,7 @@ def _context(days_back=0):
     )
     calendar_label = f"past {days_back} days and next 14" if days_back else "next 14 days"
     return "\n\n".join([
-        f"Right now: {now.strftime('%A, %B %d, %Y, %I:%M %p').lower()}",
+        f"Right now (chicago time): {now.strftime('%A, %B %d, %Y, %I:%M %p').lower()}",
         f"Summary of earlier chats:\n{summary or '(none yet)'}",
         f"Today's plan:\n{_plan_text(now.date())}",
         "Her recent updates:\n" + ("\n".join(updates.recent_updates(now.date())) or "(none)"),
@@ -134,7 +140,11 @@ def _context(days_back=0):
 
 def reply(user_text):
     """
-    Answer one message from #chat. Returns (answer, saved update line or None).
+    Answer one message from #chat. Returns a dict:
+      "answer":   Claude's reply text (may be "" when it only set a reminder)
+      "update":   the update line saved to data/updates.md, or None
+      "reminder": the reminder confirmation ("ok, 9:00 pm tonight: ..."),
+                  a short "couldn't set that reminder" message, or None
     Raises if Claude can't be reached.
     """
     db.add_chat_message("user", user_text)
@@ -164,8 +174,19 @@ def reply(user_text):
         today = datetime.now(ZoneInfo(config.TIMEZONE)).date()
         saved = updates.add_update(result["update"], today)
 
-    db.add_chat_message("assistant", answer)
-    return answer, saved
+    reminder_line = None
+    wanted = result["reminder"]
+    if wanted["what"].strip():
+        try:
+            due = reminders.resolve_time(wanted["in_minutes"], wanted["at"])
+            reminder_line = reminders.create(wanted["what"], due)
+        except ValueError as problem:
+            reminder_line = f"couldn't set that reminder: {problem}. try again with a clearer time, or use /remind"
+
+    # Remember the confirmation too, so later messages know a reminder was set.
+    remembered = "\n".join(part for part in [answer, reminder_line] if part)
+    db.add_chat_message("assistant", remembered or "(ok)")
+    return {"answer": answer, "update": saved, "reminder": reminder_line}
 
 
 # --- Sunday check-in ---

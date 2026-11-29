@@ -10,6 +10,7 @@ There are three tables:
   tasks  - one-off tasks you added with /add
   chat_messages - everything said in #chat, yours and the bot's
   chat_summary  - one row: a short running summary of older chat messages
+  reminders     - "remind me at 9pm to ...", with whether it was sent or cancelled
 
 Each function opens the database, does one job, and closes it again.
 That's a bit slower than keeping it open, but simpler and safe.
@@ -19,7 +20,7 @@ import json
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 
 import config
 
@@ -58,6 +59,13 @@ def _connect():
             role       TEXT NOT NULL,   -- "user" (you) or "assistant" (the bot)
             content    TEXT NOT NULL,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS reminders (
+            id        INTEGER PRIMARY KEY,
+            text      TEXT NOT NULL,
+            due_at    TEXT NOT NULL,   -- UTC, e.g. 2026-11-29T03:00:00+00:00
+            sent      INTEGER NOT NULL DEFAULT 0,
+            cancelled INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS chat_summary (
             id          INTEGER PRIMARY KEY CHECK (id = 1),  -- only ever one row
@@ -208,3 +216,48 @@ def get_chat_messages_after(message_id):
             "SELECT * FROM chat_messages WHERE id > ? ORDER BY id", (message_id,)
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+# --- Reminders ---
+# Times are stored in UTC, so they sort and compare correctly as text.
+
+def _utc(moment):
+    return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def add_reminder(text, due):
+    """Save a reminder due at `due` (a datetime with a timezone)."""
+    with _connect() as conn:
+        conn.execute("INSERT INTO reminders (text, due_at) VALUES (?, ?)", (text, _utc(due)))
+
+
+def get_due_reminders(now):
+    """Reminders that are due by `now` and haven't been sent or cancelled."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM reminders WHERE sent = 0 AND cancelled = 0 AND due_at <= ? ORDER BY due_at",
+            (_utc(now),),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_upcoming_reminders():
+    """All reminders not sent or cancelled yet, soonest first."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM reminders WHERE sent = 0 AND cancelled = 0 ORDER BY due_at"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def mark_reminder_sent(reminder_id):
+    with _connect() as conn:
+        conn.execute("UPDATE reminders SET sent = 1 WHERE id = ?", (reminder_id,))
+
+
+def cancel_reminder(reminder_id):
+    """Cancel a reminder. Returns it (as a dict), or None if it doesn't exist."""
+    with _connect() as conn:
+        conn.execute("UPDATE reminders SET cancelled = 1 WHERE id = ?", (reminder_id,))
+        row = conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+    return dict(row) if row else None
