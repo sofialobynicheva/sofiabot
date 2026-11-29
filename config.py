@@ -59,6 +59,9 @@ GOALS_FILE = "data/goals.md"
 
 # --- Your reference files: syllabi, study guides, etc. (gitignored) ---
 CONTEXT_DIR = "data/context"
+# Things you tell the bot to remember ("remember: ..." or /remember).
+# It's inside the context folder, so the planner and chat always read it.
+NOTES_FILE = "data/context/notes.md"
 
 # --- Your quote list (gitignored) ---
 QUOTES_FILE = "data/quotes.md"

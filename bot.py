@@ -3,7 +3,7 @@ bot.py: the Discord bot itself.
 
 Run it with:  python bot.py
 
-It answers /ping, /plan, /add and /quote, handles the check-off buttons
+It answers /ping, /plan, /add, /quote, /remember and /notes, handles the check-off buttons
 under each plan, posts the morning plan every day at PLAN_TIME (7:00),
 and talks with you in the #chat channel.
 """
@@ -19,6 +19,7 @@ from discord.ext import tasks
 
 import chat
 import config
+import context
 import db
 import message
 import quotes
@@ -35,7 +36,11 @@ intents.message_content = config.DISCORD_CHAT_CHANNEL_ID is not None
 # The client is the connection to Discord.
 client = discord.Client(intents=intents)
 
-# The command tree holds the slash commands (/ping, /plan, /add, /quote).
+# The command tree holds the slash commands (/ping, /plan, /add, ...).
+
+# Echoed text (saved notes, quotes) should never ping anyone, even if it
+# contains @everyone or a mention.
+NO_PINGS = discord.AllowedMentions.none()
 tree = app_commands.CommandTree(client)
 
 
@@ -165,6 +170,47 @@ async def quote(interaction: discord.Interaction, text: str, author: Optional[st
     await interaction.response.send_message(f"saved: {line}")
 
 
+def today_local():
+    """Today's date in your timezone."""
+    return datetime.now(ZoneInfo(config.TIMEZONE)).date()
+
+
+def note_confirmation(text):
+    """What the bot says after saving a note: the date plus the exact text."""
+    quoted = "\n".join(f"> {line}" if line else ">" for line in text.split("\n"))
+    return f"saved to notes ({today_local().isoformat()}):\n{quoted}"
+
+
+@tree.command(name="remember", description="Save something permanently to your notes, word for word")
+@app_commands.describe(text="what to remember")
+async def remember(interaction: discord.Interaction, text: str):
+    if not text.strip():
+        await interaction.response.send_message("nothing to save", ephemeral=True)
+        return
+    saved = context.add_note(text, today_local())
+    chunks = split_for_discord(note_confirmation(saved))
+    await interaction.response.send_message(chunks[0], allowed_mentions=NO_PINGS)
+    for chunk in chunks[1:]:
+        await interaction.followup.send(chunk, allowed_mentions=NO_PINGS)
+
+
+@tree.command(name="notes", description="Show everything in your notes")
+async def notes(interaction: discord.Interaction):
+    text = context.read_notes()
+    if not text:
+        await interaction.response.send_message(
+            'no notes yet. start a message in #chat with "remember:" or use /remember'
+        )
+    elif len(text) <= 1900:
+        await interaction.response.send_message(text, allowed_mentions=NO_PINGS)
+    else:
+        # Too long for one message: send the file itself.
+        await interaction.response.send_message(
+            "your notes are long, so here's the file:",
+            file=discord.File(config.NOTES_FILE, filename="notes.md"),
+        )
+
+
 # --- #chat ---
 
 def split_for_discord(text, limit=2000):
@@ -191,6 +237,17 @@ async def on_message(msg: discord.Message):
         return  # only you can use chat (each answer costs a Claude call)
     text = msg.content.strip()
     if not text:
+        return
+
+    # "remember: ..." saves the rest word for word to notes.md instead of chatting.
+    if text.lower().startswith("remember:"):
+        note = text[len("remember:"):]
+        if note.strip():
+            saved = context.add_note(note, today_local())
+            for chunk in split_for_discord(note_confirmation(saved)):
+                await msg.channel.send(chunk, allowed_mentions=NO_PINGS)
+        else:
+            await msg.channel.send("put what to remember after the colon, like: remember: i want to take calc 3 in the summer")
         return
 
     # "add quote: stay hungry - steve jobs" saves a quote instead of chatting.

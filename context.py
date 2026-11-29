@@ -10,6 +10,11 @@ has no text in it, so it shows up as empty; save those as text instead.
 
 Files are re-read only when they change, so a big PDF isn't converted
 again on every chat message.
+
+data/context/notes.md holds what you asked the bot to remember with
+"remember: ..." in #chat or /remember. Each note is saved word for word
+under its date, kept forever (no 14-day limit like updates), and read
+like any other context file.
 """
 
 import os
@@ -72,3 +77,27 @@ def read_context():
         print(f"Warning: context files are large ({len(combined):,} characters); "
               "each plan and chat message costs more")
     return combined
+
+
+# --- notes.md: things you asked the bot to remember ---
+
+def add_note(text, today):
+    """
+    Save one note to data/context/notes.md exactly as written, under a
+    date heading. Returns the text that was saved.
+    """
+    text = text.strip()  # only the spaces around it; the words stay as-is
+    os.makedirs(os.path.dirname(config.NOTES_FILE), exist_ok=True)
+    # A blank line between notes, so each date heading stands out.
+    has_notes = os.path.exists(config.NOTES_FILE) and os.path.getsize(config.NOTES_FILE) > 0
+    with open(config.NOTES_FILE, "a", encoding="utf-8") as f:
+        f.write(("\n" if has_notes else "") + f"### {today.isoformat()}\n{text}\n")
+    return text
+
+
+def read_notes():
+    """The whole notes file as text, or "" if there are no notes yet."""
+    if not os.path.exists(config.NOTES_FILE):
+        return ""
+    with open(config.NOTES_FILE, encoding="utf-8") as f:
+        return f.read().strip()

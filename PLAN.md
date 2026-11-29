@@ -53,6 +53,8 @@ heads up: math final mon
   - `/add <task> [due date]`: add a one-off task
   - `/ping`: health check
   - `/quote <text> [author]`: save a quote to my list (milestone 6)
+  - `/remember <text>`: save a permanent note to `data/context/notes.md` (milestone 6)
+  - `/notes`: show everything in `notes.md` (milestone 6)
 
 ## Data
 - **Calendar:** Google Calendar is the master calendar. It's read through its secret iCal address, so no Google login or OAuth is needed. Support a list of iCal URLs in `.env` so a Canvas calendar feed can be added directly too. (Getting the calendar accurate is a separate job I'm doing by hand.)
@@ -103,6 +105,7 @@ data/               # gitignored: goals.md, sofiabot.db
    - **#chat channel** where I can talk to the bot. It answers using today's plan, `data/goals.md` (including the class notes) and the calendar, in the same casual voice as the morning message. It only replies in that channel. Saying "add quote: ..." there saves that quote to `data/quotes.md`, same as `/quote`; text after " - " is the author ("add quote: stay hungry - steve jobs"). This needs a new `.env` key, `DISCORD_CHAT_CHANNEL_ID`, and the Message Content intent turned on in the Discord Developer Portal so the bot can read my messages.
    - **Updates in #chat:** when I tell it things like "chem exam 2 was an 85", "finished ch 11" or "i'm sick today, go easy", it saves a short dated line to `data/updates.md` and shows me exactly what it saved. Questions and small talk aren't saved. The planner and chat read the last 14 days of updates.
    - **Chat knows the plan:** it sees today's plan with which goals are checked off, the plan's questions, my recent updates, the context folder, the goals file and the calendar. If it doesn't know something, it says so and asks instead of guessing.
+   - **Permanent notes:** a #chat message starting with "remember:" (or `/remember`) saves the rest word for word to `data/context/notes.md` under the date. No summarizing and no 14-day limit; since it's in the context folder, the planner and chat always read it. The bot confirms by echoing exactly what was saved. `/notes` shows the whole file (as an attachment if it's long).
    - **Sunday check-in:** every Sunday at `CHECKIN_TIME` (default 6pm), the bot posts a short check-in in #chat asking for new grades (naming last week's exams that have no score yet), upcoming exams that aren't on the calendar, and anything that changed. My answers become updates. If Claude is unavailable, it posts a fixed version.
    - **Chat memory:** chat remembers previous conversations. Messages are saved in the SQLite database in `data/` (gitignored). Each reply sends Claude only the recent messages plus a short running summary of older ones, so it stays cheap. The summary is updated as messages age out of the recent window.
 7. **Later, maybe:** a small web dashboard on the Pi for editing goals and tasks.

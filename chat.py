@@ -44,11 +44,13 @@ Use what's below: her plan for today (with what she's checked off), her recent u
 
 Don't guess. Only use resources and facts that appear in that material. Never invent a practice exam, problem set, chapter, exam topic, grade, date or number. Don't assume progress she hasn't reported either: no "the problems you got stuck on" for something she hasn't started. If you don't know something she needs (which problems to do, what's on an exam), say so and ask her; her answer will be saved as an update. Suggestions have to be specific enough that she knows exactly what to open: "redo quiz 6 problems" only if you know what quiz 6 covered or where its problems are.
 
+notes.md in her reference files is things she explicitly asked you to remember, with dates. Treat it as true and current unless a newer update says otherwise.
+
 If this morning's plan had questions for her and she's answering them, save the answer as an update ("chem exam 3: ch 9-12").
 
 Updates: if her message reports something the planner should know, put it in "update" as one short line in her words, with the class or item named. Examples: "chem exam 2: 85", "finished pols ch 11", "sick today, wants an easy day", "engr lab moved to fri". That covers scores and grades, finished work, how she's feeling or her energy, and changes to her schedule or deadlines. Questions, venting with nothing to record, and small talk are not updates: use "". When you save an update, the bot adds its own line showing exactly what was saved, so never say you saved or noted it in "reply" (no "got it, saved", "noted", "logged that"). Just respond naturally (for a score, a quick take on what it means for the class is nice).
 
-Otherwise you can't change anything yourself. If she wants to add a task, tell her to use /add. To save a quote she can say "add quote: ..." or use /quote."""
+Otherwise you can't change anything yourself. If she wants to add a task, tell her to use /add. To save a quote she can say "add quote: ..." or use /quote. To save something permanently (word for word, never forgotten), she can start a message with "remember:" or use /remember, and see everything saved with /notes."""
 
 # Chat replies come back as JSON in this shape.
 REPLY_SCHEMA = {
