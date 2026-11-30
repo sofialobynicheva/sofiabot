@@ -11,6 +11,7 @@ There are three tables:
   chat_messages - everything said in #chat, yours and the bot's
   chat_summary  - one row: a short running summary of older chat messages
   reminders     - "remind me at 9pm to ...", with whether it was sent or cancelled
+  transfer_messages - everything said in #transfer (its own memory, apart from #chat)
 
 Each function opens the database, does one job, and closes it again.
 That's a bit slower than keeping it open, but simpler and safe.
@@ -66,6 +67,12 @@ def _connect():
             due_at    TEXT NOT NULL,   -- UTC, e.g. 2026-11-29T03:00:00+00:00
             sent      INTEGER NOT NULL DEFAULT 0,
             cancelled INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS transfer_messages (
+            id         INTEGER PRIMARY KEY,
+            role       TEXT NOT NULL,   -- "user" (you) or "assistant" (the bot)
+            content    TEXT NOT NULL,
+            created_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS chat_summary (
             id          INTEGER PRIMARY KEY CHECK (id = 1),  -- only ever one row
@@ -261,3 +268,25 @@ def cancel_reminder(reminder_id):
         conn.execute("UPDATE reminders SET cancelled = 1 WHERE id = ?", (reminder_id,))
         row = conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
     return dict(row) if row else None
+
+
+# --- #transfer memory ---
+# Kept apart from #chat. No running summary here: the real memory is
+# data/transfer/schools.yaml, so only the last few messages are needed.
+
+def add_transfer_message(role, content):
+    """Save one #transfer message ("user" or "assistant")."""
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO transfer_messages (role, content, created_at) VALUES (?, ?, ?)",
+            (role, content, datetime.now().isoformat(timespec="seconds")),
+        )
+
+
+def get_recent_transfer_messages(limit):
+    """The newest `limit` #transfer messages, oldest first."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM transfer_messages ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    return [dict(row) for row in reversed(rows)]

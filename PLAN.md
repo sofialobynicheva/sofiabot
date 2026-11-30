@@ -57,6 +57,9 @@ heads up: math final mon
   - `/notes`: show everything in `notes.md` (milestone 6)
   - `/remind <when> <what>`: set a reminder (milestone 6)
   - `/reminders`: show upcoming reminders and cancel one (milestone 6)
+  - `/schools`: every transfer school with a deadline countdown (milestone 7)
+  - `/school <name>`: one school's full checklist (milestone 7)
+  - `/recs`: rec letter status (milestone 7)
 
 ## Data
 - **Calendar:** Google Calendar is the master calendar. It's read through its secret iCal address, so no Google login or OAuth is needed. Support a list of iCal URLs in `.env` so a Canvas calendar feed can be added directly too. (Getting the calendar accurate is a separate job I'm doing by hand.)
@@ -66,21 +69,22 @@ heads up: math final mon
 - **Updates file (milestone 6):** `data/updates.md`, gitignored. Dated lines from what I tell the bot in #chat (scores, finished work, how I'm feeling, schedule changes), like `- 2026-11-28: chem exam 2: 85`.
 - **Quotes file (milestone 6):** `data/quotes.md`, gitignored. My own list of quotes, one per line, with an optional author. I can edit it by hand, or add to it with `/quote` or "add quote: ..." in #chat.
 - **Database:** SQLite at `data/sofiabot.db`, also gitignored. Stores daily plans, items, done state, and history, plus chat messages and the chat summary (milestone 6).
+- **Transfer tracker (milestone 7):** `data/transfer/schools.yaml`, gitignored. One entry per school plus the rec letter list; see milestone 7.
 - **Stocks:** a free data source (e.g. `yfinance`). If it fails, skip the section and don't crash.
 
 ## Planner
 - Uses the Claude API (`anthropic` Python SDK). The model is set by `CLAUDE_MODEL` in `.env` (default `claude-sonnet-5-5`).
-- **Input:** today's date, calendar events for the next 14 days, unfinished items from previous days, my `/add` tasks, my updates from the last 14 days, the goals file, and the context folder. Updates are newer than the goals file, so they win when they disagree; a "sick, go easy" update makes that day's plan lighter.
+- **Input:** today's date, calendar events for the next 14 days, unfinished items from previous days, my `/add` tasks, my updates from the last 14 days, the goals file, the context folder, and what's still open in the transfer tracker (milestone 7). Updates are newer than the goals file, so they win when they disagree; a "sick, go easy" update makes that day's plan lighter.
 - **Output:** strict JSON: a day note, exactly 3 priorities (title + short why), today's goals (max ~6), which 2-3 goals are the minimum (shown as "(min)"), an optional heads-up, and stock notes. Validate it.
 - **Fallback:** if the API call or validation fails, build a simple deadline-sorted plan without AI in the same format, so a message always goes out.
 - The planner's system prompt has to enforce the message rules above (my voice, exactly 3 priorities, concrete tasks, no redundancy, grade-aware analysis, long-term goal only when urgent).
 
 ## Tech
-- Python 3 in a venv. Libraries: `discord.py`, `anthropic`, `icalendar`, `recurring-ical-events`, `requests`, `yfinance`, `python-dotenv`, `pypdf`.
+- Python 3 in a venv. Libraries: `discord.py`, `anthropic`, `icalendar`, `recurring-ical-events`, `requests`, `yfinance`, `python-dotenv`, `pypdf`, `pyyaml` (milestone 7).
 - **One long-running process:** the Discord bot runs the 7:00 job itself with `discord.ext.tasks` (`time=` with a ZoneInfo timezone). No cron.
 - **Deployed on the Pi as a systemd service** (`sofiabot.service`, `Restart=always`).
 - **Secrets go in `.env`, which is never committed.** Commit a `.env.example` with these keys:
-  `DISCORD_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_USER_ID`, `DISCORD_CHAT_CHANNEL_ID` (optional), `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `CALENDAR_ICAL_URLS` (comma-separated), `STOCKS` (comma-separated, default `NVDA`), `TIMEZONE`, `PLAN_TIME` (default `07:00`), `CHECKIN_TIME` (default `18:00`).
+  `DISCORD_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_USER_ID`, `DISCORD_CHAT_CHANNEL_ID` (optional), `DISCORD_TRANSFER_CHANNEL_ID` (optional, milestone 7), `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `CALENDAR_ICAL_URLS` (comma-separated), `STOCKS` (comma-separated, default `NVDA`), `TIMEZONE`, `PLAN_TIME` (default `07:00`), `CHECKIN_TIME` (default `18:00`).
 - **`.gitignore`:** `.env`, `data/`, `.venv/`, `__pycache__/`.
 
 Suggested layout:
@@ -90,9 +94,10 @@ planner.py          # Claude call + JSON validation + no-AI fallback
 sources/calendar.py # read iCal feeds
 sources/stocks.py   # watchlist prices + news
 db.py               # SQLite helpers
+transfer.py         # #transfer assistant, /schools /school /recs, tracker summary for the planner
 config.py           # load .env
 preview.py          # print today's plan in the terminal without sending
-data/               # gitignored: goals.md, sofiabot.db
+data/               # gitignored: goals.md, sofiabot.db, context/, transfer/schools.yaml
 ```
 
 ## Milestones (finish one, stop, and let me test before the next)
@@ -111,7 +116,17 @@ data/               # gitignored: goals.md, sofiabot.db
    - **Reminders:** in #chat I can say "remind me at 9pm to do packback", "remind me in 30 min to switch laundry" or "remind me tomorrow at 2 to email onica", or use `/remind`. Claude reads the time (minutes for relative times, a Chicago date and time otherwise) and the code does the math. The bot confirms from the saved time ("ok, 9:00 pm tonight: do packback") so I can catch a misread. Reminders are stored in SQLite, checked every 30 seconds, and ping me in #chat. If the Pi was off when one was due, it's sent as soon as the bot is back, marked late. `/reminders` lists upcoming ones with a dropdown to cancel one.
    - **Sunday check-in:** every Sunday at `CHECKIN_TIME` (default 6pm), the bot posts a short check-in in #chat asking for new grades (naming last week's exams that have no score yet), upcoming exams that aren't on the calendar, and anything that changed. My answers become updates. If Claude is unavailable, it posts a fixed version.
    - **Chat memory:** chat remembers previous conversations. Messages are saved in the SQLite database in `data/` (gitignored). Each reply sends Claude only the recent messages plus a short running summary of older ones, so it stays cheap. The summary is updated as messages age out of the recent window.
-7. **Later, maybe:** a small web dashboard on the Pi for editing goals and tasks.
+7. **Transfer assistant:** a `#transfer` channel where the same bot acts as my transfer assistant, with its own data and its own chat memory. Needs a new `.env` key, `DISCORD_TRANSFER_CHANNEL_ID`, and the same Message Content intent as #chat.
+   - **Part 1 (build now):**
+     1. **Schools file:** `data/transfer/schools.yaml` (gitignored). One entry per school (UT Austin, Georgia Tech, Michigan, CMU, Cornell, MIT, Stanford, UMD) with the deadline (plus other dates like document deadlines), portal, fee, application status (not started / in progress / submitted), required courses with a status each (done / in progress / missing / need to confirm), and a checklist (essays, recs, transcripts, AP scores, ACT, course descriptions, other docs), each done or not done. Seeded from my transfer doc; anything the doc doesn't say is "need to confirm".
+     2. **Rec letter tracker** in the same file: who, which class, the date I asked, status (not asked / asked / agreed / submitted) and which schools.
+     3. **Commands:** `/schools` (overview, soonest deadline first, with countdowns), `/school <name>` (full checklist), `/recs` (rec letter status).
+     4. **Talking in #transfer:** I can ask questions and give updates like "submitted michigan app", "onica agreed to write a rec" or "sent act to cmu". Claude says which changes it means; the code checks each against the file, applies it, and writes the confirmation itself, so the bot shows exactly what changed ("Michigan application: not started -> submitted") and refuses anything that doesn't match the file. Answers come from `schools.yaml` and the transfer doc in `data/context/`. If it doesn't know, it asks instead of guessing.
+     5. **Morning planner:** reads `schools.yaml`. When transfer is urgent, the transfer slot is the single most urgent unfinished item (named concretely, like "ask onica for michigan rec"), not "work on transfer apps".
+   - **Part 2 (later, don't build yet):**
+     - **Essay helper:** I paste a draft in #transfer, and it tells me exactly what to fix for that school's prompt.
+     - **LinkedIn outreach log:** a list of people I've reached out to on LinkedIn (who, where they are, when, status), kept in `data/transfer/`.
+8. **Later, maybe:** a small web dashboard on the Pi for editing goals and tasks.
 
 ## Rules for building this
 - I want to understand my own project. Explain what each file does and why, and keep the code simple and well commented.

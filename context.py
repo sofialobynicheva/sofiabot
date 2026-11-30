@@ -47,9 +47,11 @@ def _read_file(path):
     return text
 
 
-def read_context():
+def read_context(name_contains=""):
     """
     All context files as one block of text, each under its file name.
+    With name_contains, only files whose name contains that text (any
+    case), e.g. "transfer" for #transfer.
     Returns "" if the folder is missing or empty. Never raises: a file
     that can't be read is skipped with a warning.
     """
@@ -61,6 +63,8 @@ def read_context():
     for name in sorted(os.listdir(folder)):
         path = os.path.join(folder, name)
         if not os.path.isfile(path) or not name.lower().endswith(READABLE):
+            continue
+        if name_contains.lower() not in name.lower():
             continue
         try:
             text = _read_file(path).strip()

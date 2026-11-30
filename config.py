@@ -75,3 +75,14 @@ DB_FILE = "data/sofiabot.db"
 # --- #chat channel (optional: chat is off until this is set) ---
 _chat_channel = os.getenv("DISCORD_CHAT_CHANNEL_ID", "").strip()
 DISCORD_CHAT_CHANNEL_ID = int(_chat_channel) if _chat_channel else None
+
+# --- #transfer channel (milestone 7, optional: off until this is set) ---
+_transfer_channel = os.getenv("DISCORD_TRANSFER_CHANNEL_ID", "").strip()
+DISCORD_TRANSFER_CHANNEL_ID = int(_transfer_channel) if _transfer_channel else None
+
+# --- Transfer tracker (gitignored): schools, checklists, rec letters ---
+TRANSFER_DIR = "data/transfer"
+SCHOOLS_FILE = "data/transfer/schools.yaml"
+# #transfer reads only the context files whose name contains this, so it
+# gets your transfer doc without every syllabus. Case doesn't matter.
+TRANSFER_DOC_MATCH = "transfer"

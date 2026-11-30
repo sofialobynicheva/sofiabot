@@ -3,10 +3,11 @@ bot.py: the Discord bot itself.
 
 Run it with:  python bot.py
 
-It answers /ping, /plan, /add, /quote, /remember, /notes, /remind and
-/reminders, sends your reminders on time, handles the check-off buttons
-under each plan, posts the morning plan every day at PLAN_TIME (7:00),
-and talks with you in the #chat channel.
+It answers /ping, /plan, /add, /quote, /remember, /notes, /remind,
+/reminders, /schools, /school and /recs, sends your reminders on time,
+handles the check-off buttons under each plan, posts the morning plan
+every day at PLAN_TIME (7:00), talks with you in the #chat channel, and
+is your transfer assistant in #transfer.
 """
 
 import asyncio
@@ -25,15 +26,17 @@ import db
 import message
 import quotes
 import reminders
+import transfer
 
 # "Intents" tell Discord which events the bot wants to receive.
 # The defaults are enough for slash commands and buttons.
 intents = discord.Intents.default()
-# Reading normal messages (for #chat) needs the "Message Content" intent.
-# It's only requested when a chat channel is set, because Discord refuses
-# to connect a bot that asks for it before it's switched on in the
-# Developer Portal.
-intents.message_content = config.DISCORD_CHAT_CHANNEL_ID is not None
+# Reading normal messages (for #chat and #transfer) needs the "Message
+# Content" intent. It's only requested when one of those channels is set,
+# because Discord refuses to connect a bot that asks for it before it's
+# switched on in the Developer Portal.
+intents.message_content = (config.DISCORD_CHAT_CHANNEL_ID is not None
+                           or config.DISCORD_TRANSFER_CHANNEL_ID is not None)
 
 # The client is the connection to Discord.
 client = discord.Client(intents=intents)
@@ -311,6 +314,73 @@ async def check_reminders():
         print(f"Reminder check failed: {error!r}")
 
 
+# --- Transfer (milestone 7) ---
+
+async def send_long(interaction, text):
+    """Reply to a slash command, split into several messages if it's over Discord's limit."""
+    chunks = split_for_discord(text)
+    await interaction.response.send_message(chunks[0], allowed_mentions=NO_PINGS)
+    for chunk in chunks[1:]:
+        await interaction.followup.send(chunk, allowed_mentions=NO_PINGS)
+
+
+@tree.command(name="schools", description="Transfer schools with deadline countdowns")
+async def schools(interaction: discord.Interaction):
+    try:
+        text = transfer.schools_overview()
+    except Exception as error:
+        # Most likely a typo in schools.yaml after editing it by hand.
+        text = f"couldn't read {config.SCHOOLS_FILE}: {error}"
+    await send_long(interaction, text)
+
+
+async def school_autocomplete(interaction: discord.Interaction, current: str):
+    """Suggest school names from schools.yaml while you type."""
+    try:
+        names = transfer.school_names()
+    except Exception:
+        names = []
+    return [app_commands.Choice(name=n, value=n)
+            for n in names if current.lower() in n.lower()][:25]
+
+
+@tree.command(name="school", description="One transfer school's full checklist")
+@app_commands.describe(name="the school, e.g. michigan")
+@app_commands.autocomplete(name=school_autocomplete)
+async def school(interaction: discord.Interaction, name: str):
+    try:
+        text = transfer.school_detail(name)
+    except Exception as error:
+        text = f"couldn't read {config.SCHOOLS_FILE}: {error}"
+    await send_long(interaction, text)
+
+
+@tree.command(name="recs", description="Rec letter status")
+async def recs(interaction: discord.Interaction):
+    try:
+        text = transfer.recs_overview()
+    except Exception as error:
+        text = f"couldn't read {config.SCHOOLS_FILE}: {error}"
+    await send_long(interaction, text)
+
+
+async def handle_transfer_message(msg, text):
+    """A message in #transfer: answer it and apply any updates to schools.yaml."""
+    async with msg.channel.typing():
+        try:
+            result = await asyncio.to_thread(transfer.reply, text)
+            parts = [result["answer"]]
+            # Exactly what changed in schools.yaml, written by the code (not Claude).
+            parts += [f"-# changed: {line}" for line in result["changed"]]
+            parts += [f"-# {line}" for line in result["refused"]]
+            answer = "\n".join(part for part in parts if part) or "ok"
+        except Exception as error:
+            print(f"Transfer chat failed: {error!r}")
+            answer = f"sorry, couldn't answer that: {error}"
+    for chunk in split_for_discord(answer):
+        await msg.channel.send(chunk, allowed_mentions=NO_PINGS)
+
+
 # --- #chat ---
 
 def split_for_discord(text, limit=2000):
@@ -328,8 +398,11 @@ def split_for_discord(text, limit=2000):
 
 @client.event
 async def on_message(msg: discord.Message):
-    """Runs for every message the bot can see. Only #chat messages from you get answered."""
-    if config.DISCORD_CHAT_CHANNEL_ID is None or msg.channel.id != config.DISCORD_CHAT_CHANNEL_ID:
+    """Runs for every message the bot can see. Only #chat and #transfer messages from you get answered."""
+    in_chat = config.DISCORD_CHAT_CHANNEL_ID is not None and msg.channel.id == config.DISCORD_CHAT_CHANNEL_ID
+    in_transfer = (config.DISCORD_TRANSFER_CHANNEL_ID is not None
+                   and msg.channel.id == config.DISCORD_TRANSFER_CHANNEL_ID)
+    if not (in_chat or in_transfer):
         return
     if msg.author.bot:
         return  # never answer bots, including itself
@@ -337,6 +410,11 @@ async def on_message(msg: discord.Message):
         return  # only you can use chat (each answer costs a Claude call)
     text = msg.content.strip()
     if not text:
+        return
+
+    # #transfer has its own assistant, data and memory.
+    if in_transfer:
+        await handle_transfer_message(msg, text)
         return
 
     # "remember: ..." saves the rest word for word to notes.md instead of chatting.
@@ -464,6 +542,10 @@ async def on_ready():
         print(f"Chat is on in channel {config.DISCORD_CHAT_CHANNEL_ID}")
     else:
         print("Chat is off (no DISCORD_CHAT_CHANNEL_ID in .env)")
+    if config.DISCORD_TRANSFER_CHANNEL_ID:
+        print(f"Transfer assistant is on in channel {config.DISCORD_TRANSFER_CHANNEL_ID}")
+    else:
+        print("Transfer assistant is off (no DISCORD_TRANSFER_CHANNEL_ID in .env)")
 
     # Find your server through the channel ID in .env.
     channel = client.get_channel(config.DISCORD_CHANNEL_ID)

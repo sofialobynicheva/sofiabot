@@ -29,6 +29,10 @@ from datetime import timedelta
 
 import claude
 import context
+import transfer
+
+# The no-AI plan adds the top transfer item when a deadline is this close.
+FALLBACK_TRANSFER_DAYS = 21
 
 MAX_GOALS = 6
 
@@ -45,6 +49,7 @@ priorities: exactly 3, the things that matter most right now, most important fir
 - Weigh how soon each exam or deadline is and how much it affects her grade. Use the "Class notes" section of her goals file (grading policies, scores so far) to judge this: a class where her grade is at risk, or an exam worth a big share of the grade, matters more.
 - On heavy exam days, all 3 priorities should be exams, and side projects drop out completely.
 - Her long-term goals (like transfer) only get a priority slot when they're actually urgent, e.g. an application deadline is close.
+- Transfer: the "Transfer tracker" section lists each school's next deadline with a countdown and what's still open, most time-sensitive first. Transfer is urgent when a deadline is about 3 weeks out or less, or when something that depends on other people (asking for a rec letter) is still open with a deadline about 6 weeks out or less. When transfer gets a slot, the priority and its goal are the single most urgent unfinished item from the tracker, named concretely ("ask onica for michigan rec", "cmu course descriptions: collect chem 107 + math 151 syllabi"), not "work on transfer apps". Never mark or describe a tracker item as done unless the tracker says so.
 - "why" is about 5 words, never more: "exam wed, 25% of grade", "grade at risk, 68%", "due tonight". Pick the one reason that matters most; don't list extra details like study sessions or browser requirements.
 
 goals: small concrete tasks for TODAY, at most 6. Say what to actually do, not a vague area: "chem practice exam 2, first half" instead of "chem exam prep"; "pols ch 9 reading + outline" instead of "study pols"; "math webassign 13, problems 1-8" instead of "math homework". They should mostly serve the priorities. Vary how you phrase tasks; don't fall into a template. No filler or redundant steps like "review your notes", "check your answers" or "review what you missed". Don't list her classes; she already sees those. If a goal comes from one of her added tasks, set its task_id to that task's number; otherwise task_id is 0.
@@ -125,15 +130,16 @@ PLAN_SCHEMA = {
 }
 
 
-def make_plan(today, events, goals_text, stocks, rollover, tasks, recent_updates):
+def make_plan(today, events, goals_text, stocks, rollover, tasks, recent_updates, transfer_text=""):
     """
     Return today's plan. Never raises: falls back to a no-AI plan.
     rollover       = (date of the last plan, [unfinished goal texts])
     tasks          = open /add tasks from db.get_open_tasks()
     recent_updates = dated lines from data/updates.md (the no-AI plan ignores them)
+    transfer_text  = what's open in data/transfer/schools.yaml (transfer.planner_text())
     """
     try:
-        plan = _ask_claude(today, events, goals_text, stocks, rollover, tasks, recent_updates)
+        plan = _ask_claude(today, events, goals_text, stocks, rollover, tasks, recent_updates, transfer_text)
         plan["source"] = "claude"
     except Exception as error:
         print(f"Warning: Claude planner failed, using the simple plan: {error}")
@@ -154,7 +160,7 @@ def format_events(events):
     return "\n".join(lines)
 
 
-def _build_prompt(today, events, goals_text, stocks, rollover, tasks, recent_updates):
+def _build_prompt(today, events, goals_text, stocks, rollover, tasks, recent_updates, transfer_text=""):
     """Put everything Claude needs into one plain-text message."""
     lines = [f"Today is {today.strftime('%A, %B %d, %Y')}.", ""]
 
@@ -181,6 +187,11 @@ def _build_prompt(today, events, goals_text, stocks, rollover, tasks, recent_upd
         lines.extend(recent_updates)
         lines.append("")
 
+    if transfer_text:
+        lines.append("Transfer tracker (soonest deadline first):")
+        lines.append(transfer_text)
+        lines.append("")
+
     lines.append("Goals file:")
     lines.append(goals_text or "(no goals file yet)")
     lines.append("")
@@ -195,8 +206,8 @@ def _build_prompt(today, events, goals_text, stocks, rollover, tasks, recent_upd
     return "\n".join(lines)
 
 
-def _ask_claude(today, events, goals_text, stocks, rollover, tasks, recent_updates):
-    prompt = _build_prompt(today, events, goals_text, stocks, rollover, tasks, recent_updates)
+def _ask_claude(today, events, goals_text, stocks, rollover, tasks, recent_updates, transfer_text=""):
+    prompt = _build_prompt(today, events, goals_text, stocks, rollover, tasks, recent_updates, transfer_text)
     # json_schema makes Claude reply with JSON that matches PLAN_SCHEMA.
     text = claude.ask(
         SYSTEM_PROMPT,
@@ -252,8 +263,9 @@ def fallback_plan(today, events, goals_text, rollover, tasks):
     """
     A simple plan without AI. It can't read grades or judge importance, so:
     priorities = the 3 soonest one-off calendar items (repeating events
-    are skipped, since those are usually classes), topped up with the main
-    goal if there are fewer than 3. Goals = one per priority, then your
+    are skipped, since those are usually classes), topped up with the most
+    urgent transfer item if a transfer deadline is within 3 weeks, then
+    the main goal, if there are fewer than 3. Goals = one per priority, then your
     /add tasks, then yesterday's unfinished goals, up to 6.
     """
     deadlines = [event for event in events if not event["recurring"]]
@@ -268,6 +280,18 @@ def fallback_plan(today, events, goals_text, rollover, tasks):
             why = event["start"].strftime("%a").lower()
             goals.append({"text": f"work on {event['title']}", "task_id": 0})
         priorities.append({"title": event["title"], "why": why})
+
+    try:
+        urgent = transfer.most_urgent(today)
+    except Exception as error:
+        print(f"Warning: fallback plan couldn't read the transfer file: {error}")
+        urgent = None
+    if urgent and len(priorities) < 3:
+        school, item, deadline = urgent
+        days = (deadline - today).days
+        if days <= FALLBACK_TRANSFER_DAYS:
+            priorities.append({"title": f"{school}: {item}", "why": f"deadline in {days} days"})
+            goals.append({"text": f"{school}: {item}", "task_id": 0})
 
     main_goal = _main_goal(goals_text)
     if main_goal and len(priorities) < 3:

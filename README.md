@@ -6,12 +6,13 @@ A personal Discord bot that sends me a short plan every morning. The full design
 
 | File | What it does |
 |---|---|
-| `bot.py` | The Discord bot: slash commands (`/ping`, `/plan`, `/add`, `/quote`, `/remember`, `/notes`, `/remind`, `/reminders`), check-off buttons, the 7:00 job, the Sunday check-in, the 30-second reminder check and #chat. |
+| `bot.py` | The Discord bot: slash commands (`/ping`, `/plan`, `/add`, `/quote`, `/remember`, `/notes`, `/remind`, `/reminders`, `/schools`, `/school`, `/recs`), check-off buttons, the 7:00 job, the Sunday check-in, the 30-second reminder check, #chat and #transfer. |
 | `db.py` | SQLite memory in `data/sofiabot.db`: plan history, goal check-offs, `/add` tasks, rollover, chat history and summary, reminders. |
 | `claude.py` | The one place that calls the Claude API (used by the planner and chat). |
 | `chat.py` | Answers messages in #chat using your plan, goals, class notes, calendar, updates and chat memory, and saves updates you give it. |
 | `quotes.py` | Your quote list (`data/quotes.md`): picks the daily quote and saves new ones. |
 | `context.py` | Reads your reference files in `data/context/` (.md, .txt, .pdf) for the planner and chat, and saves notes from "remember:" / `/remember` to `data/context/notes.md`. |
+| `transfer.py` | Your transfer assistant: reads and saves `data/transfer/schools.yaml`, formats `/schools`, `/school` and `/recs`, answers #transfer and applies your updates (showing exactly what changed), and tells the planner what's still open. |
 | `reminders.py` | Reminders: turns Claude's reading of "9pm" / "in 30 min" into an exact time, saves it, and words the confirmation and the ping. |
 | `updates.py` | Your updates from #chat (`data/updates.md`): saves them with the date and reads the recent ones for the planner and chat. |
 | `config.py` | Loads settings from `.env` so every other file reads them from one place. |
@@ -108,6 +109,23 @@ sudo systemctl restart sofiabot
 1. In Discord, create a `#chat` channel in your server. Right-click it -> **Copy Channel ID**.
 2. In the [Developer Portal](https://discord.com/developers/applications) -> your app -> **Bot** -> **Privileged Gateway Intents**, turn on **Message Content Intent** and click **Save Changes**. Do this *before* step 3: the bot asks for this permission once a chat channel is set, and Discord refuses to connect it if the switch is off.
 3. On the Pi, add `DISCORD_CHAT_CHANNEL_ID=<the ID>` to `~/sofiabot/.env`, then `sudo systemctl restart sofiabot`.
+
+### Turning on #transfer (one time)
+
+1. In Discord, create a `#transfer` channel. Right-click it -> **Copy Channel ID**.
+2. The Message Content intent has to be on (it already is if #chat works).
+3. On the Pi, add `DISCORD_TRANSFER_CHANNEL_ID=<the ID>` to `~/sofiabot/.env`.
+4. From the Mac, copy the tracker and the transfer doc (they're private, so they aren't on GitHub):
+   ```bash
+   ssh sofialoby@100.110.90.78 "mkdir -p ~/sofiabot/data/transfer ~/sofiabot/data/context"
+   scp ~/sofiabot/data/transfer/schools.yaml sofialoby@100.110.90.78:~/sofiabot/data/transfer/
+   scp ~/sofiabot/data/context/"TAMU Transfer Master.pdf" sofialoby@100.110.90.78:~/sofiabot/data/context/
+   ```
+5. On the Pi: `git pull`, `.venv/bin/pip install -r requirements.txt` (adds `pyyaml`), then `sudo systemctl restart sofiabot`.
+
+After that, the Pi's `schools.yaml` is the real one: the bot changes it when you give updates in #transfer. Don't copy the Mac's version over it again or you'll lose those changes. To fix something by hand: `nano ~/sofiabot/data/transfer/schools.yaml` (no restart needed). If you break the YAML, `/schools` tells you what's wrong.
+
+#transfer only reads context files with "transfer" in the name, so keep that word in the doc's file name.
 
 ### Adding context files (syllabi, study guides, ...)
 
